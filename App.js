@@ -48,13 +48,12 @@ export default function App() {
   const [assetMap, setAssetMap] = useState({});
   const [index, setIndex] = useState(0);
 
-  const [keptIds, setKeptIds] = useState([]);
-  const [trashIds, setTrashIds] = useState([]);
-  const [favIds, setFavIds] = useState([]);
-  const [memoriesIds, setMemoriesIds] = useState([]);
-  const [workIds, setWorkIds] = useState([]);
+  // Dicționar unic O(1) pentru decizii: { [assetId]: 'memory' | 'work' | 'trash' | 'fav' | 'keep' }
+  const [decisionsMap, setDecisionsMap] = useState({});
   const [history, setHistory] = useState([]);
 
+  const [themeMode, setThemeMode] = useState('amoled');
+  const [hideSorted, setHideSorted] = useState(false);
   const [swipeActionEnabled, setSwipeActionEnabled] = useState(true);
   const [trashModalVisible, setTrashModalVisible] = useState(false);
   const [settingsModalVisible, setSettingsModalVisible] = useState(false);
@@ -66,69 +65,132 @@ export default function App() {
   const seenIdsRef = useRef(new Set());
   const pendingWritesRef = useRef(0);
   const latestStateRef = useRef({
-    kept: [],
-    trash: [],
-    fav: [],
-    memories: [],
-    work: [],
+    decisionsMap: {},
+    themeMode: 'amoled',
+    hideSorted: false,
     swipeActionEnabled: true,
   });
   const isFetchingRef = useRef(false);
 
-  const flushStorage = useCallback(async (overrideState = null) => {
-    const payload = overrideState || latestStateRef.current;
-    pendingWritesRef.current = 0;
-    try {
-      await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
-    } catch (e) {
-      // Ignorăm erorile ocazionale de scriere pe disc
-    }
+  const buildStoragePayload = useCallback((mapObj, theme, hide, swipe) => {
+    const kept = [];
+    const trash = [];
+    const fav = [];
+    const memories = [];
+    const work = [];
+
+    Object.entries(mapObj).forEach(([id, tag]) => {
+      if (tag === 'trash') trash.push(id);
+      else if (tag === 'work') work.push(id);
+      else if (tag === 'fav') {
+        kept.push(id);
+        fav.push(id);
+        memories.push(id);
+      } else if (tag === 'memory' || tag === 'keep') {
+        kept.push(id);
+        memories.push(id);
+      }
+    });
+
+    return {
+      kept,
+      trash,
+      fav,
+      memories,
+      work,
+      themeMode: theme,
+      hideSorted: hide,
+      swipeActionEnabled: swipe,
+    };
   }, []);
 
+  const flushStorage = useCallback(
+    async (overrideRef = null) => {
+      const current = overrideRef || latestStateRef.current;
+      pendingWritesRef.current = 0;
+      const payload = buildStoragePayload(
+        current.decisionsMap,
+        current.themeMode,
+        current.hideSorted,
+        current.swipeActionEnabled
+      );
+      try {
+        await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+      } catch (e) {
+        // Ignorăm erorile ocazionale de scriere
+      }
+    },
+    [buildStoragePayload]
+  );
+
   const schedulePersist = useCallback(
-    (
-      nextKept,
-      nextTrash,
-      nextFav,
-      nextMemories,
-      nextWork,
-      nextSwipeEnabled,
-      force = false
-    ) => {
-      const nextPayload = {
-        kept: nextKept,
-        trash: nextTrash,
-        fav: nextFav,
-        memories: nextMemories,
-        work: nextWork,
-        swipeActionEnabled: nextSwipeEnabled,
+    (nextMap, nextTheme, nextHide, nextSwipe, force = false) => {
+      const nextRef = {
+        decisionsMap: nextMap,
+        themeMode: nextTheme,
+        hideSorted: nextHide,
+        swipeActionEnabled: nextSwipe,
       };
-      latestStateRef.current = nextPayload;
+      latestStateRef.current = nextRef;
       pendingWritesRef.current += 1;
 
       if (force || pendingWritesRef.current >= SAVE_EVERY_N) {
-        flushStorage(nextPayload);
+        flushStorage(nextRef);
       }
     },
     [flushStorage]
   );
 
+  // Derivăm rapid listele doar când se schimbă decisionsMap
+  const { keptIds, trashIds, favIds, memoriesIds, workIds } = useMemo(() => {
+    const kept = [];
+    const trash = [];
+    const fav = [];
+    const memories = [];
+    const work = [];
+
+    Object.entries(decisionsMap).forEach(([id, tag]) => {
+      if (tag === 'trash') trash.push(id);
+      else if (tag === 'work') work.push(id);
+      else if (tag === 'fav') {
+        kept.push(id);
+        fav.push(id);
+        memories.push(id);
+      } else if (tag === 'memory' || tag === 'keep') {
+        kept.push(id);
+        memories.push(id);
+      }
+    });
+
+    return {
+      keptIds: kept,
+      trashIds: trash,
+      favIds: fav,
+      memoriesIds: memories,
+      workIds: work,
+    };
+  }, [decisionsMap]);
+
+  const handleToggleThemeMode = async (nextTheme) => {
+    setThemeMode(nextTheme);
+    schedulePersist(decisionsMap, nextTheme, hideSorted, swipeActionEnabled, true);
+  };
+
+  const handleToggleHideSorted = async (value) => {
+    setHideSorted(value);
+    setIndex(0);
+    schedulePersist(decisionsMap, themeMode, value, swipeActionEnabled, true);
+  };
+
   const handleToggleSwipeMode = async (value) => {
     setSwipeActionEnabled(value);
-    const updated = {
-      ...latestStateRef.current,
-      swipeActionEnabled: value,
-    };
-    latestStateRef.current = updated;
-    await flushStorage(updated);
+    schedulePersist(decisionsMap, themeMode, hideSorted, value, true);
   };
 
   const fetchAllRemainingPhotos = useCallback(async (showSpinner = true) => {
     if (isFetchingRef.current || !hasNextPageRef.current) return;
     isFetchingRef.current = true;
-    if (showSpinner) {
-      setLoadingMore(true);
-    }
+    if (showSpinner) setLoadingMore(true);
 
     try {
       let allNew = [];
@@ -143,9 +205,7 @@ export default function App() {
           after: endCursorRef.current || undefined,
         });
 
-        if (typeof page.totalCount === 'number') {
-          latestTotal = page.totalCount;
-        }
+        if (typeof page.totalCount === 'number') latestTotal = page.totalCount;
         endCursorRef.current = page.endCursor || null;
         hasNextPageRef.current = Boolean(page.hasNextPage);
 
@@ -155,9 +215,7 @@ export default function App() {
         allNew = [...allNew, ...fresh];
       }
 
-      if (typeof latestTotal === 'number') {
-        setTotalGalleryCount(latestTotal);
-      }
+      if (typeof latestTotal === 'number') setTotalGalleryCount(latestTotal);
 
       if (allNew.length > 0) {
         setAssetMap((prev) => {
@@ -175,9 +233,7 @@ export default function App() {
       Alert.alert('Eroare galerie', e?.message || String(e));
     } finally {
       isFetchingRef.current = false;
-      if (showSpinner) {
-        setLoadingMore(false);
-      }
+      if (showSpinner) setLoadingMore(false);
     }
   }, []);
 
@@ -185,11 +241,9 @@ export default function App() {
     async (resetStorage = false) => {
       setLoading(true);
       try {
-        let keptInit = [];
-        let trashInit = [];
-        let favInit = [];
-        let memoriesInit = [];
-        let workInit = [];
+        const initMap = {};
+        let themeInit = 'amoled';
+        let hideSortedInit = false;
         let swipeInit = true;
 
         if (resetStorage) {
@@ -197,11 +251,24 @@ export default function App() {
         } else {
           const savedRaw = await AsyncStorage.getItem(STORAGE_KEY);
           const saved = savedRaw ? JSON.parse(savedRaw) : {};
-          keptInit = saved.kept || [];
-          trashInit = saved.trash || [];
-          favInit = saved.fav || [];
-          memoriesInit = saved.memories || keptInit;
-          workInit = saved.work || [];
+          (saved.kept || []).forEach((id) => {
+            initMap[id] = 'memory';
+          });
+          (saved.memories || []).forEach((id) => {
+            initMap[id] = 'memory';
+          });
+          (saved.fav || []).forEach((id) => {
+            initMap[id] = 'fav';
+          });
+          (saved.work || []).forEach((id) => {
+            initMap[id] = 'work';
+          });
+          (saved.trash || []).forEach((id) => {
+            initMap[id] = 'trash';
+          });
+
+          themeInit = saved.themeMode === 'white' ? 'white' : 'amoled';
+          hideSortedInit = Boolean(saved.hideSorted);
           swipeInit =
             typeof saved.swipeActionEnabled === 'boolean'
               ? saved.swipeActionEnabled
@@ -209,11 +276,9 @@ export default function App() {
         }
 
         latestStateRef.current = {
-          kept: keptInit,
-          trash: trashInit,
-          fav: favInit,
-          memories: memoriesInit,
-          work: workInit,
+          decisionsMap: initMap,
+          themeMode: themeInit,
+          hideSorted: hideSortedInit,
           swipeActionEnabled: swipeInit,
         };
         seenIdsRef.current = new Set();
@@ -221,11 +286,9 @@ export default function App() {
         hasNextPageRef.current = true;
         isFetchingRef.current = false;
 
-        setKeptIds(keptInit);
-        setTrashIds(trashInit);
-        setFavIds(favInit);
-        setMemoriesIds(memoriesInit);
-        setWorkIds(workInit);
+        setDecisionsMap(initMap);
+        setThemeMode(themeInit);
+        setHideSorted(hideSortedInit);
         setSwipeActionEnabled(swipeInit);
         setHistory([]);
         setAllGalleryAssets([]);
@@ -262,86 +325,98 @@ export default function App() {
     };
   }, [flushStorage]);
 
+  const browsableAssets = useMemo(() => {
+    if (!hideSorted) return allGalleryAssets;
+    return allGalleryAssets.filter((item) => !decisionsMap[item.id]);
+  }, [allGalleryAssets, hideSorted, decisionsMap]);
+
   const last24hAssets = useMemo(
-    () => allGalleryAssets.filter((item) => isWithinLast24Hours(item.creationTime)),
-    [allGalleryAssets]
+    () => browsableAssets.filter((item) => isWithinLast24Hours(item.creationTime)),
+    [browsableAssets]
   );
 
   const screenshotsAssets = useMemo(
-    () => allGalleryAssets.filter(isLikelyScreenshot),
-    [allGalleryAssets]
+    () => browsableAssets.filter(isLikelyScreenshot),
+    [browsableAssets]
   );
 
   const monthsList = useMemo(() => {
     const counts = {};
-    allGalleryAssets.forEach((item) => {
+    browsableAssets.forEach((item) => {
       const key = formatMonthKey(item.creationTime);
       counts[key] = (counts[key] || 0) + 1;
     });
     return Object.keys(counts)
       .sort((a, b) => b.localeCompare(a))
       .map((key) => ({ key, count: counts[key] }));
-  }, [allGalleryAssets]);
+  }, [browsableAssets]);
 
-  const exactAllCount = Math.max(totalGalleryCount, allGalleryAssets.length);
+  const exactAllCount = hideSorted
+    ? browsableAssets.length
+    : Math.max(totalGalleryCount, allGalleryAssets.length);
 
   const queue = useMemo(() => {
     if (selectedFilter === 'MEMORIES') {
-      const memSet = new Set(memoriesIds);
-      return allGalleryAssets.filter((item) => memSet.has(item.id));
+      return allGalleryAssets.filter((item) => {
+        const t = decisionsMap[item.id];
+        return t === 'memory' || t === 'fav' || t === 'keep';
+      });
     }
     if (selectedFilter === 'WORK') {
-      const workSet = new Set(workIds);
-      return allGalleryAssets.filter((item) => workSet.has(item.id));
+      return allGalleryAssets.filter((item) => decisionsMap[item.id] === 'work');
     }
     if (selectedFilter === 'LAST_24H') return last24hAssets;
     if (selectedFilter === 'SCREENSHOTS') return screenshotsAssets;
     if (selectedFilter.startsWith('MONTH:')) {
       const monthKey = selectedFilter.replace('MONTH:', '');
-      return allGalleryAssets.filter(
+      return browsableAssets.filter(
         (item) => formatMonthKey(item.creationTime) === monthKey
       );
     }
     if (selectedFilter === 'RANDOM') {
       const orderMap = new Map();
       shuffledIds.forEach((id, idx) => orderMap.set(id, idx));
-      return [...allGalleryAssets].sort((a, b) => {
+      return [...browsableAssets].sort((a, b) => {
         const ia = orderMap.has(a.id) ? orderMap.get(a.id) : 999999;
         const ib = orderMap.has(b.id) ? orderMap.get(b.id) : 999999;
         return ia - ib;
       });
     }
-    return allGalleryAssets;
+    return browsableAssets;
   }, [
     allGalleryAssets,
-    memoriesIds,
-    workIds,
+    browsableAssets,
+    decisionsMap,
     last24hAssets,
     screenshotsAssets,
     selectedFilter,
     shuffledIds,
   ]);
 
-  const startSortingFilter = (filterKey) => {
-    triggerHaptic('light');
-    if (filterKey === 'RANDOM') {
-      setShuffledIds(shuffleArray(allGalleryAssets.map((a) => a.id)));
-    }
-    setFullscreenAsset(null);
-    setGridModalVisible(false);
-    setSelectedFilter(filterKey);
-    setIndex(0);
-    setScreen('sort');
-  };
+  const startSortingFilter = useCallback(
+    (filterKey) => {
+      triggerHaptic('light');
+      if (filterKey === 'RANDOM') {
+        setShuffledIds(shuffleArray(browsableAssets.map((a) => a.id)));
+      }
+      setFullscreenAsset(null);
+      setGridModalVisible(false);
+      setSelectedFilter(filterKey);
+      setIndex(0);
+      setScreen('sort');
+    },
+    [browsableAssets]
+  );
 
   const currentAsset = queue[index] || null;
   const nextAsset = queue[index + 1] || null;
+  const thirdAsset = queue[index + 2] || null;
 
   useEffect(() => {
     if (screen !== 'sort') return;
 
     const nextUris = queue
-      .slice(index + 1, index + 1 + PREFETCH_AHEAD)
+      .slice(index + 1, index + 1 + Math.max(PREFETCH_AHEAD, 8))
       .map((item) => item?.uri)
       .filter(Boolean);
 
@@ -353,7 +428,7 @@ export default function App() {
     if (
       permission?.granted &&
       !loading &&
-      remainingInQueue <= 15 &&
+      remainingInQueue <= 20 &&
       hasNextPageRef.current
     ) {
       fetchAllRemainingPhotos(false);
@@ -375,7 +450,6 @@ export default function App() {
 
   const handleNavigateStep = useCallback(
     (delta) => {
-      setFullscreenAsset(null);
       if (queue.length === 0) return;
 
       if (delta > 0 && index + 1 >= queue.length) {
@@ -395,76 +469,56 @@ export default function App() {
     [queue.length, index, selectedFilter, monthsList]
   );
 
+  // O(1) commit instant: fără parcurgeri multiple de liste
   const handleCommitDecision = useCallback(
-    async (decision) => {
+    (decision) => {
       if (!currentAsset) return;
       const id = currentAsset.id;
+      const prevDecision = decisionsMap[id] || null;
 
-      let nextKept = keptIds.filter((x) => x !== id);
-      let nextTrash = trashIds.filter((x) => x !== id);
-      let nextFav = favIds.filter((x) => x !== id);
-      let nextMemories = memoriesIds.filter((x) => x !== id);
-      let nextWork = workIds.filter((x) => x !== id);
+      const nextMap = { ...decisionsMap, [id]: decision };
+      const removesFromFilteredQueue =
+        hideSorted &&
+        selectedFilter !== 'MEMORIES' &&
+        selectedFilter !== 'WORK';
 
-      if (decision === 'keep') {
-        nextKept = [...nextKept, id];
-        nextMemories = [...nextMemories, id];
-      } else if (decision === 'memory') {
-        nextKept = [...nextKept, id];
-        nextMemories = [...nextMemories, id];
-      } else if (decision === 'work') {
-        nextWork = [...nextWork, id];
-      } else if (decision === 'fav') {
-        nextKept = [...nextKept, id];
-        nextFav = [...nextFav, id];
-        nextMemories = [...nextMemories, id];
-      } else if (decision === 'trash') {
-        nextTrash = [...nextTrash, id];
-      }
-
-      setKeptIds(nextKept);
-      setTrashIds(nextTrash);
-      setFavIds(nextFav);
-      setMemoriesIds(nextMemories);
-      setWorkIds(nextWork);
+      setDecisionsMap(nextMap);
       setHistory((prev) => [
         ...prev,
         {
           asset: currentAsset,
-          decision,
+          prevDecision,
           prevIndex: index,
           filterKey: selectedFilter,
         },
       ]);
 
-      if (index + 1 >= queue.length && selectedFilter.startsWith('MONTH:')) {
-        advanceToNextPeriodOrFinish();
-      } else {
-        setIndex((prev) => prev + 1);
+      if (!removesFromFilteredQueue) {
+        if (index + 1 >= queue.length && selectedFilter.startsWith('MONTH:')) {
+          advanceToNextPeriodOrFinish();
+        } else {
+          setIndex((prev) => prev + 1);
+        }
       }
 
       schedulePersist(
-        nextKept,
-        nextTrash,
-        nextFav,
-        nextMemories,
-        nextWork,
+        nextMap,
+        themeMode,
+        hideSorted,
         swipeActionEnabled,
         false
       );
     },
     [
       currentAsset,
-      keptIds,
-      trashIds,
-      favIds,
-      memoriesIds,
-      workIds,
-      index,
+      decisionsMap,
+      hideSorted,
       selectedFilter,
+      index,
       queue.length,
       advanceToNextPeriodOrFinish,
       schedulePersist,
+      themeMode,
       swipeActionEnabled,
     ]
   );
@@ -472,41 +526,22 @@ export default function App() {
   const handleToggleTrashFromGrid = useCallback(
     (assetId) => {
       triggerHaptic('light');
-      const exists = trashIds.includes(assetId);
-      const nextTrash = exists
-        ? trashIds.filter((id) => id !== assetId)
-        : [...trashIds, assetId];
-      const nextKept = exists ? keptIds : keptIds.filter((id) => id !== assetId);
-      const nextFav = exists ? favIds : favIds.filter((id) => id !== assetId);
-      const nextMemories = exists
-        ? memoriesIds
-        : memoriesIds.filter((id) => id !== assetId);
-      const nextWork = exists ? workIds : workIds.filter((id) => id !== assetId);
-
-      setTrashIds(nextTrash);
-      setKeptIds(nextKept);
-      setFavIds(nextFav);
-      setMemoriesIds(nextMemories);
-      setWorkIds(nextWork);
+      const nextMap = { ...decisionsMap };
+      if (nextMap[assetId] === 'trash') {
+        delete nextMap[assetId];
+      } else {
+        nextMap[assetId] = 'trash';
+      }
+      setDecisionsMap(nextMap);
       schedulePersist(
-        nextKept,
-        nextTrash,
-        nextFav,
-        nextMemories,
-        nextWork,
+        nextMap,
+        themeMode,
+        hideSorted,
         swipeActionEnabled,
         false
       );
     },
-    [
-      trashIds,
-      keptIds,
-      favIds,
-      memoriesIds,
-      workIds,
-      swipeActionEnabled,
-      schedulePersist,
-    ]
+    [decisionsMap, themeMode, hideSorted, swipeActionEnabled, schedulePersist]
   );
 
   const handleJumpToIndexFromGrid = useCallback((targetIdx) => {
@@ -515,23 +550,20 @@ export default function App() {
     setGridModalVisible(false);
   }, []);
 
-  const handleUndo = async () => {
+  const handleUndo = useCallback(() => {
     const last = history[history.length - 1];
     if (!last) return;
 
     triggerHaptic('light');
     const id = last.asset.id;
-    const nextKept = keptIds.filter((x) => x !== id);
-    const nextTrash = trashIds.filter((x) => x !== id);
-    const nextFav = favIds.filter((x) => x !== id);
-    const nextMemories = memoriesIds.filter((x) => x !== id);
-    const nextWork = workIds.filter((x) => x !== id);
+    const nextMap = { ...decisionsMap };
+    if (last.prevDecision) {
+      nextMap[id] = last.prevDecision;
+    } else {
+      delete nextMap[id];
+    }
 
-    setKeptIds(nextKept);
-    setTrashIds(nextTrash);
-    setFavIds(nextFav);
-    setMemoriesIds(nextMemories);
-    setWorkIds(nextWork);
+    setDecisionsMap(nextMap);
     setHistory((prev) => prev.slice(0, -1));
 
     if (last.filterKey && last.filterKey !== selectedFilter) {
@@ -539,35 +571,31 @@ export default function App() {
     }
 
     setIndex(last.prevIndex);
-    await flushStorage({
-      kept: nextKept,
-      trash: nextTrash,
-      fav: nextFav,
-      memories: nextMemories,
-      work: nextWork,
-      swipeActionEnabled,
-    });
-  };
+    schedulePersist(nextMap, themeMode, hideSorted, swipeActionEnabled, true);
+  }, [
+    history,
+    decisionsMap,
+    selectedFilter,
+    schedulePersist,
+    themeMode,
+    hideSorted,
+    swipeActionEnabled,
+  ]);
 
-  const handleRemoveFromTrash = async (assetId) => {
-    triggerHaptic('light');
-    const nextTrash = trashIds.filter((id) => id !== assetId);
-    setTrashIds(nextTrash);
+  const handleRemoveFromTrash = useCallback(
+    (assetId) => {
+      triggerHaptic('light');
+      const nextMap = { ...decisionsMap };
+      delete nextMap[assetId];
+      setDecisionsMap(nextMap);
 
-    const restoredIdx = queue.findIndex((item) => item.id === assetId);
-    if (restoredIdx >= 0) {
-      setIndex(restoredIdx);
-    }
+      const restoredIdx = queue.findIndex((item) => item.id === assetId);
+      if (restoredIdx >= 0) setIndex(restoredIdx);
 
-    await flushStorage({
-      kept: keptIds,
-      trash: nextTrash,
-      fav: favIds,
-      memories: memoriesIds,
-      work: workIds,
-      swipeActionEnabled,
-    });
-  };
+      schedulePersist(nextMap, themeMode, hideSorted, swipeActionEnabled, true);
+    },
+    [decisionsMap, queue, schedulePersist, themeMode, hideSorted, swipeActionEnabled]
+  );
 
   const handleBatchDelete = async () => {
     if (trashIds.length === 0) return;
@@ -579,29 +607,24 @@ export default function App() {
         const deletedSet = new Set(trashIds);
         setAllGalleryAssets((prev) => prev.filter((item) => !deletedSet.has(item.id)));
         setTotalGalleryCount((prev) => Math.max(prev - deletedSet.size, 0));
-        const nextKept = keptIds.filter((id) => !deletedSet.has(id));
-        const nextFav = favIds.filter((id) => !deletedSet.has(id));
-        const nextMemories = memoriesIds.filter((id) => !deletedSet.has(id));
-        const nextWork = workIds.filter((id) => !deletedSet.has(id));
-        const nextTrash = [];
 
-        setKeptIds(nextKept);
-        setFavIds(nextFav);
-        setMemoriesIds(nextMemories);
-        setWorkIds(nextWork);
-        setTrashIds(nextTrash);
+        const nextMap = { ...decisionsMap };
+        trashIds.forEach((id) => {
+          delete nextMap[id];
+        });
+
+        setDecisionsMap(nextMap);
         setTrashModalVisible(false);
         setGridModalVisible(false);
         setIndex(0);
 
-        await flushStorage({
-          kept: nextKept,
-          trash: nextTrash,
-          fav: nextFav,
-          memories: nextMemories,
-          work: nextWork,
+        await schedulePersist(
+          nextMap,
+          themeMode,
+          hideSorted,
           swipeActionEnabled,
-        });
+          true
+        );
         Alert.alert('Gata', 'Pozele selectate au fost șterse din galerie.');
       }
     } catch (e) {
@@ -636,27 +659,32 @@ export default function App() {
 
   const currentDecisionTag = useMemo(() => {
     if (!currentAsset) return null;
-    if (trashIds.includes(currentAsset.id)) return 'În coș';
-    if (workIds.includes(currentAsset.id)) return 'Muncă';
-    if (favIds.includes(currentAsset.id)) return 'Favorit / Amintire';
-    if (memoriesIds.includes(currentAsset.id)) return 'Amintire';
+    const tag = decisionsMap[currentAsset.id];
+    if (tag === 'trash') return 'În coș';
+    if (tag === 'work') return 'Muncă';
+    if (tag === 'fav') return 'Favorit / Amintire';
+    if (tag === 'memory' || tag === 'keep') return 'Amintire';
     return null;
-  }, [currentAsset, trashIds, workIds, favIds, memoriesIds]);
+  }, [currentAsset, decisionsMap]);
+
+  const rootBg = themeMode === 'white' ? '#FFFFFF' : '#000000';
+  const rootText = themeMode === 'white' ? '#000000' : '#FFFFFF';
+  const rootSub = themeMode === 'white' ? '#4B5563' : '#A3A3A3';
 
   if (!permission) {
     return (
-      <GestureHandlerRootView style={styles.root}>
-        <View style={styles.center} />
+      <GestureHandlerRootView style={[styles.root, { backgroundColor: rootBg }]}>
+        <View style={[styles.center, { backgroundColor: rootBg }]} />
       </GestureHandlerRootView>
     );
   }
 
   if (!permission.granted) {
     return (
-      <GestureHandlerRootView style={styles.root}>
-        <SafeAreaView style={styles.center}>
-          <Text style={styles.title}>Sortator</Text>
-          <Text style={styles.subtitle}>
+      <GestureHandlerRootView style={[styles.root, { backgroundColor: rootBg }]}>
+        <SafeAreaView style={[styles.center, { backgroundColor: rootBg }]}>
+          <Text style={[styles.title, { color: rootText }]}>Sortator</Text>
+          <Text style={[styles.subtitle, { color: rootSub }]}>
             Avem nevoie de acces la poze ca să le poți sorta rapid.
           </Text>
           <TouchableOpacity style={styles.primaryBtn} onPress={requestPermission}>
@@ -669,32 +697,33 @@ export default function App() {
 
   if (loading) {
     return (
-      <GestureHandlerRootView style={styles.root}>
-        <SafeAreaView style={styles.center}>
+      <GestureHandlerRootView style={[styles.root, { backgroundColor: rootBg }]}>
+        <SafeAreaView style={[styles.center, { backgroundColor: rootBg }]}>
           <ActivityIndicator size="large" />
-          <Text style={styles.loadingHint}>Se încarcă galeria...</Text>
+          <Text style={[styles.loadingHint, { color: rootSub }]}>Se încarcă galeria...</Text>
         </SafeAreaView>
       </GestureHandlerRootView>
     );
   }
 
   return (
-    <GestureHandlerRootView style={styles.root}>
+    <GestureHandlerRootView style={[styles.root, { backgroundColor: rootBg }]}>
       {screen === 'menu' ? (
         <OrganizeMenuScreen
+          themeMode={themeMode}
+          hideSorted={hideSorted}
           keptCount={keptIds.length}
           favCount={favIds.length}
           trashCount={trashIds.length}
           memoriesCount={memoriesIds.length}
           workCount={workIds.length}
           exactAllCount={exactAllCount}
-          loadedCount={allGalleryAssets.length}
+          loadedCount={browsableAssets.length}
           last24hCount={last24hAssets.length}
           screenshotsCount={screenshotsAssets.length}
           monthsList={monthsList}
           hasNextPage={hasNextPageRef.current}
           loadingMore={loadingMore}
-          swipeActionEnabled={swipeActionEnabled}
           onOpenSettings={() => setSettingsModalVisible(true)}
           onOpenTrash={() => setTrashModalVisible(true)}
           onSelectFilter={startSortingFilter}
@@ -702,9 +731,11 @@ export default function App() {
         />
       ) : (
         <SortDeckScreen
+          themeMode={themeMode}
           activeFilterLabel={activeFilterLabel}
           currentAsset={currentAsset}
           nextAsset={nextAsset}
+          thirdAsset={thirdAsset}
           index={index}
           totalInQueue={queue.length}
           currentDecisionTag={currentDecisionTag}
@@ -729,61 +760,72 @@ export default function App() {
         />
       )}
 
-      <GridGalleryModal
-        visible={gridModalVisible}
-        title={activeFilterLabel}
-        assets={queue}
-        currentIndex={index}
-        trashIds={trashIds}
-        onClose={() => {
-          flushStorage();
-          setGridModalVisible(false);
-        }}
-        onToggleTrash={handleToggleTrashFromGrid}
-        onJumpToIndex={handleJumpToIndexFromGrid}
-        onBatchDelete={handleBatchDelete}
-      />
+      {gridModalVisible ? (
+        <GridGalleryModal
+          visible={gridModalVisible}
+          title={activeFilterLabel}
+          assets={queue}
+          currentIndex={index}
+          trashIds={trashIds}
+          onClose={() => {
+            flushStorage();
+            setGridModalVisible(false);
+          }}
+          onToggleTrash={handleToggleTrashFromGrid}
+          onJumpToIndex={handleJumpToIndexFromGrid}
+          onBatchDelete={handleBatchDelete}
+        />
+      ) : null}
 
-      <TrashModal
-        visible={trashModalVisible}
-        trashIds={trashIds}
-        assetMap={assetMap}
-        onClose={() => setTrashModalVisible(false)}
-        onRemoveFromTrash={handleRemoveFromTrash}
-        onBatchDelete={handleBatchDelete}
-      />
+      {trashModalVisible ? (
+        <TrashModal
+          visible={trashModalVisible}
+          trashIds={trashIds}
+          assetMap={assetMap}
+          onClose={() => setTrashModalVisible(false)}
+          onRemoveFromTrash={handleRemoveFromTrash}
+          onBatchDelete={handleBatchDelete}
+        />
+      ) : null}
 
-      <SettingsModal
-        visible={settingsModalVisible}
-        swipeActionEnabled={swipeActionEnabled}
-        onToggleSwipeAction={handleToggleSwipeMode}
-        onResetPress={handleConfirmReset}
-        onClose={() => setSettingsModalVisible(false)}
-      />
+      {settingsModalVisible ? (
+        <SettingsModal
+          visible={settingsModalVisible}
+          themeMode={themeMode}
+          hideSorted={hideSorted}
+          swipeActionEnabled={swipeActionEnabled}
+          onToggleThemeMode={handleToggleThemeMode}
+          onToggleHideSorted={handleToggleHideSorted}
+          onToggleSwipeAction={handleToggleSwipeMode}
+          onResetPress={handleConfirmReset}
+          onClose={() => setSettingsModalVisible(false)}
+        />
+      ) : null}
 
-      <FullscreenPhotoModal
-        asset={fullscreenAsset}
-        onClose={() => {
-          triggerHaptic('light');
-          setFullscreenAsset(null);
-        }}
-      />
+      {fullscreenAsset ? (
+        <FullscreenPhotoModal
+          asset={fullscreenAsset}
+          onClose={() => {
+            triggerHaptic('light');
+            setFullscreenAsset(null);
+          }}
+        />
+      ) : null}
     </GestureHandlerRootView>
   );
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: '#111317' },
+  root: { flex: 1 },
   center: {
     flex: 1,
-    backgroundColor: '#111317',
     alignItems: 'center',
     justifyContent: 'center',
     padding: 24,
   },
-  loadingHint: { color: '#A6ADBB', fontSize: 13, marginTop: 10 },
-  title: { color: '#FFF', fontSize: 26, fontWeight: '700', marginBottom: 8 },
-  subtitle: { color: '#A6ADBB', fontSize: 15, textAlign: 'center', marginBottom: 20 },
-  primaryBtn: { backgroundColor: '#5337AD', paddingHorizontal: 20, paddingVertical: 12, borderRadius: 10 },
-  primaryBtnText: { color: '#FFF', fontWeight: '600', fontSize: 15 },
+  loadingHint: { fontSize: 13, marginTop: 10 },
+  title: { fontSize: 26, fontWeight: '800', marginBottom: 8 },
+  subtitle: { fontSize: 15, textAlign: 'center', marginBottom: 20 },
+  primaryBtn: { backgroundColor: '#5337AD', paddingHorizontal: 20, paddingVertical: 12, borderWidth: 1, borderColor: '#7C5DFA' },
+  primaryBtnText: { color: '#FFF', fontWeight: '700', fontSize: 14, letterSpacing: 0.5 },
 });

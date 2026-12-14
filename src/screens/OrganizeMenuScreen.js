@@ -10,6 +10,8 @@ import {
 import { MONTH_CARD_COLORS } from '../constants/sortator';
 
 export default function OrganizeMenuScreen({
+  themeMode = 'amoled',
+  hideSorted = false,
   keptCount,
   favCount,
   trashCount,
@@ -22,19 +24,28 @@ export default function OrganizeMenuScreen({
   monthsList,
   hasNextPage,
   loadingMore,
-  swipeActionEnabled,
   onOpenSettings,
   onOpenTrash,
   onSelectFilter,
   onLoadAllRemaining,
 }) {
+  const isWhite = themeMode === 'white';
+  const bg = isWhite ? '#FFFFFF' : '#000000';
+  const panelBg = isWhite ? '#F3F4F6' : '#0A0A0A';
+  const borderCol = isWhite ? '#D1D5DB' : '#262626';
+  const textMain = isWhite ? '#000000' : '#FFFFFF';
+  const textSub = isWhite ? '#4B5563' : '#A3A3A3';
+
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={[styles.container, { backgroundColor: bg }]}>
       <View style={styles.menuHeader}>
-        <Text style={styles.menuTitle}>Organize</Text>
+        <Text style={[styles.menuTitle, { color: textMain }]}>Organize</Text>
         <View style={styles.topBadges}>
-          <TouchableOpacity style={styles.settingsBtn} onPress={onOpenSettings}>
-            <Text style={styles.settingsBtnText}>Setări</Text>
+          <TouchableOpacity
+            style={[styles.settingsBtn, { backgroundColor: panelBg, borderColor: borderCol }]}
+            onPress={onOpenSettings}
+          >
+            <Text style={[styles.settingsBtnText, { color: textMain }]}>Setări</Text>
           </TouchableOpacity>
           <TouchableOpacity
             style={[styles.trashBadge, trashCount === 0 && styles.disabledBtn]}
@@ -47,16 +58,16 @@ export default function OrganizeMenuScreen({
       </View>
 
       <View style={styles.statsStrip}>
-        <Text style={styles.statText}>Amintiri: {memoriesCount}</Text>
-        <Text style={styles.statText}>Muncă/Foi: {workCount}</Text>
-        <Text style={styles.statText}>În coș: {trashCount}</Text>
-        <Text style={styles.statText}>
-          {loadingMore ? 'Se încarcă...' : `Swipe: ${swipeActionEnabled ? 'Acțiune' : 'Navigare'}`}
+        <Text style={[styles.statText, { color: textSub }]}>Amintiri: {memoriesCount}</Text>
+        <Text style={[styles.statText, { color: textSub }]}>Muncă/Foi: {workCount}</Text>
+        <Text style={[styles.statText, { color: textSub }]}>În coș: {trashCount}</Text>
+        <Text style={[styles.statText, { color: textSub }]}>
+          {hideSorted ? 'Ascunde sortate: ON' : isWhite ? 'Tema: Alb' : 'Tema: AMOLED'}
         </Text>
       </View>
 
       <ScrollView contentContainerStyle={styles.menuList}>
-        <Text style={styles.sectionLabel}>Categorii separate</Text>
+        <Text style={[styles.sectionLabel, { color: textSub }]}>Categorii separate</Text>
 
         <TouchableOpacity
           style={[styles.menuCard, styles.menuCardMemories]}
@@ -74,7 +85,7 @@ export default function OrganizeMenuScreen({
           <Text style={styles.menuCardCountLight}>{workCount}</Text>
         </TouchableOpacity>
 
-        <Text style={styles.sectionLabel}>Secțiuni principale</Text>
+        <Text style={[styles.sectionLabel, { color: textSub }]}>Secțiuni principale</Text>
 
         <TouchableOpacity
           style={[styles.menuCard, styles.menuCardPrimary]}
@@ -110,11 +121,11 @@ export default function OrganizeMenuScreen({
 
         {hasNextPage ? (
           <TouchableOpacity
-            style={styles.loadMoreBtn}
+            style={[styles.loadMoreBtn, { backgroundColor: panelBg, borderColor: borderCol }]}
             onPress={onLoadAllRemaining}
             disabled={loadingMore}
           >
-            <Text style={styles.loadMoreText}>
+            <Text style={[styles.loadMoreText, { color: textMain }]}>
               {loadingMore
                 ? 'Se încarcă restul galeriei...'
                 : `Reîncarcă restul galeriei (${loadedCount} / ${exactAllCount})`}
@@ -122,14 +133,14 @@ export default function OrganizeMenuScreen({
           </TouchableOpacity>
         ) : null}
 
-        <Text style={styles.sectionLabel}>Pe luni</Text>
+        <Text style={[styles.sectionLabel, { color: textSub }]}>Pe luni</Text>
 
         {monthsList.map((m, idx) => {
-          const bg = MONTH_CARD_COLORS[idx % MONTH_CARD_COLORS.length];
+          const bgCard = MONTH_CARD_COLORS[idx % MONTH_CARD_COLORS.length];
           return (
             <TouchableOpacity
               key={m.key}
-              style={[styles.menuCard, { backgroundColor: bg }]}
+              style={[styles.menuCard, { backgroundColor: bgCard }]}
               onPress={() => onSelectFilter(`MONTH:${m.key}`)}
             >
               <Text style={styles.menuCardTitle}>{m.key}</Text>
@@ -143,7 +154,7 @@ export default function OrganizeMenuScreen({
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#111317', justifyContent: 'space-between' },
+  container: { flex: 1, justifyContent: 'space-between' },
   menuHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -151,30 +162,30 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingTop: 10,
   },
-  menuTitle: { color: '#FFF', fontSize: 26, fontWeight: '800' },
+  menuTitle: { fontSize: 24, fontWeight: '800', letterSpacing: 0.5 },
   topBadges: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  settingsBtn: { backgroundColor: '#272B33', paddingHorizontal: 10, paddingVertical: 6, borderRadius: 999 },
-  settingsBtnText: { color: '#E5E7EB', fontWeight: '600', fontSize: 12 },
-  trashBadge: { backgroundColor: '#DC2626', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 999 },
+  settingsBtn: { paddingHorizontal: 10, paddingVertical: 6, borderWidth: 1 },
+  settingsBtnText: { fontWeight: '600', fontSize: 12 },
+  trashBadge: { backgroundColor: '#DC2626', paddingHorizontal: 12, paddingVertical: 6, borderWidth: 1, borderColor: '#EF4444' },
   trashBadgeText: { color: '#FFF', fontWeight: '700', fontSize: 13 },
   statsStrip: { flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: 16, paddingTop: 6, paddingBottom: 4 },
-  statText: { color: '#9CA3AF', fontSize: 11, fontWeight: '500' },
-  menuList: { padding: 16, paddingBottom: 32, gap: 10 },
+  statText: { fontSize: 11, fontWeight: '600' },
+  menuList: { padding: 16, paddingBottom: 32, gap: 8 },
   sectionLabel: {
-    color: '#9CA3AF',
-    fontSize: 12,
+    fontSize: 11,
     fontWeight: '700',
     textTransform: 'uppercase',
-    letterSpacing: 0.6,
+    letterSpacing: 0.8,
     marginTop: 6,
   },
   menuCard: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingHorizontal: 18,
-    paddingVertical: 16,
-    borderRadius: 16,
+    paddingHorizontal: 16,
+    paddingVertical: 15,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.12)',
   },
   menuCardMemories: { backgroundColor: '#1D4ED8' },
   menuCardWork: { backgroundColor: '#B45309' },
@@ -182,19 +193,16 @@ const styles = StyleSheet.create({
   menuCardRecent: { backgroundColor: '#0F766E' },
   menuCardAccent: { backgroundColor: '#6D28D9' },
   menuCardMuted: { backgroundColor: '#D1D5DB' },
-  menuCardTitle: { color: '#111317', fontSize: 16, fontWeight: '700' },
-  menuCardCount: { color: '#111317', fontSize: 16, fontWeight: '800' },
-  menuCardTitleLight: { color: '#FFF', fontSize: 16, fontWeight: '700' },
-  menuCardCountLight: { color: '#FFF', fontSize: 16, fontWeight: '800' },
+  menuCardTitle: { color: '#000000', fontSize: 15, fontWeight: '700' },
+  menuCardCount: { color: '#000000', fontSize: 15, fontWeight: '800' },
+  menuCardTitleLight: { color: '#FFFFFF', fontSize: 15, fontWeight: '700' },
+  menuCardCountLight: { color: '#FFFFFF', fontSize: 15, fontWeight: '800' },
   loadMoreBtn: {
     marginTop: 6,
     paddingVertical: 12,
-    borderRadius: 12,
-    backgroundColor: '#1B1E24',
     alignItems: 'center',
     borderWidth: 1,
-    borderColor: '#2A2F3A',
   },
-  loadMoreText: { color: '#CBD5E1', fontSize: 13, fontWeight: '600' },
-  disabledBtn: { opacity: 0.4 },
+  loadMoreText: { fontSize: 13, fontWeight: '600' },
+  disabledBtn: { opacity: 0.35 },
 });
