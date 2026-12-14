@@ -1,0 +1,56 @@
+{
+  "expo": {
+    "name": "Sortator",
+    "slug": "sortator",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "dark",
+    "splash": {
+      "image": "./assets/splash-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#111317"
+    },
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "ro.sortator.app",
+      "infoPlist": {
+        "NSPhotoLibraryUsageDescription": "Sortator are nevoie de acces la poze pentru a le organiza în Amintiri, Muncă sau Coșul de ștergere.",
+        "NSPhotoLibraryAddUsageDescription": "Sortator are nevoie de permisiune pentru a gestiona elementele din galeria foto."
+      }
+    },
+    "android": {
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#111317"
+      },
+      "package": "ro.sortator.app",
+      "permissions": [
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.READ_MEDIA_VISUAL_USER_SELECTED",
+        "android.permission.READ_MEDIA_IMAGES",
+        "android.permission.READ_MEDIA_VIDEO",
+        "android.permission.READ_MEDIA_AUDIO"
+      ]
+    },
+    "plugins": [
+      [
+        "expo-media-library",
+        {
+          "photosPermission": "Sortator are nevoie de acces la galeria foto pentru a sorta imaginile.",
+          "savePhotosPermission": "Sortator are nevoie de permisiunea de a modifica pozele marcate pentru ștergere."
+        }
+      ]
+    ],
+    "updates": {
+      "fallbackToCacheTimeout": 0
+    },
+    "extra": {
+      "eas": {
+        "projectId": "925a9588-0ba9-4882-8b73-60282f019b37"
+      }
+    },
+    "owner": "jeronimmo"
+  }
+}
