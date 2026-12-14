@@ -16,7 +16,8 @@
       "bundleIdentifier": "ro.sortator.app",
       "infoPlist": {
         "NSPhotoLibraryUsageDescription": "Sortator are nevoie de acces la poze pentru a le organiza în Amintiri, Muncă sau Coșul de ștergere.",
-        "NSPhotoLibraryAddUsageDescription": "Sortator are nevoie de permisiune pentru a gestiona elementele din galeria foto."
+        "NSPhotoLibraryAddUsageDescription": "Sortator are nevoie de permisiune pentru a gestiona elementele din galeria foto.",
+        "ITSAppUsesNonExemptEncryption": false
       }
     },
     "android": {
