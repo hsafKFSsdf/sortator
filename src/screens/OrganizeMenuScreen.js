@@ -12,6 +12,8 @@ import { MONTH_CARD_COLORS } from '../constants/sortator';
 export default function OrganizeMenuScreen({
   themeMode = 'amoled',
   hideSorted = false,
+  videoMode = 'include',
+  videosCount = 0,
   keptCount,
   favCount,
   trashCount,
@@ -27,6 +29,7 @@ export default function OrganizeMenuScreen({
   onOpenSettings,
   onOpenTrash,
   onSelectFilter,
+  onChangeVideoMode,
   onLoadAllRemaining,
 }) {
   const isWhite = themeMode === 'white';
@@ -35,6 +38,13 @@ export default function OrganizeMenuScreen({
   const borderCol = isWhite ? '#D1D5DB' : '#262626';
   const textMain = isWhite ? '#000000' : '#FFFFFF';
   const textSub = isWhite ? '#4B5563' : '#A3A3A3';
+
+  const videoStatusLabel =
+    videoMode === 'exclude'
+      ? 'Video: Exclus'
+      : videoMode === 'only'
+      ? 'Video: Doar'
+      : 'Video: Inclus';
 
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: bg }]}>
@@ -61,9 +71,7 @@ export default function OrganizeMenuScreen({
         <Text style={[styles.statText, { color: textSub }]}>Amintiri: {memoriesCount}</Text>
         <Text style={[styles.statText, { color: textSub }]}>Muncă/Foi: {workCount}</Text>
         <Text style={[styles.statText, { color: textSub }]}>În coș: {trashCount}</Text>
-        <Text style={[styles.statText, { color: textSub }]}>
-          {hideSorted ? 'Ascunde sortate: ON' : isWhite ? 'Tema: Alb' : 'Tema: AMOLED'}
-        </Text>
+        <Text style={[styles.statText, { color: textSub }]}>{videoStatusLabel}</Text>
       </View>
 
       <ScrollView contentContainerStyle={styles.menuList}>
@@ -91,8 +99,18 @@ export default function OrganizeMenuScreen({
           style={[styles.menuCard, styles.menuCardPrimary]}
           onPress={() => onSelectFilter('ALL')}
         >
-          <Text style={styles.menuCardTitle}>Toate</Text>
+          <Text style={styles.menuCardTitle}>
+            {videoMode === 'exclude' ? 'Toate (fără video)' : 'Toate'}
+          </Text>
           <Text style={styles.menuCardCount}>{exactAllCount}</Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={[styles.menuCard, styles.menuCardVideos]}
+          onPress={() => onSelectFilter('VIDEOS')}
+        >
+          <Text style={styles.menuCardTitleLight}>Doar videouri</Text>
+          <Text style={styles.menuCardCountLight}>{videosCount}</Text>
         </TouchableOpacity>
 
         <TouchableOpacity
@@ -190,6 +208,7 @@ const styles = StyleSheet.create({
   menuCardMemories: { backgroundColor: '#1D4ED8' },
   menuCardWork: { backgroundColor: '#B45309' },
   menuCardPrimary: { backgroundColor: '#E5E7EB' },
+  menuCardVideos: { backgroundColor: '#92400E' },
   menuCardRecent: { backgroundColor: '#0F766E' },
   menuCardAccent: { backgroundColor: '#6D28D9' },
   menuCardMuted: { backgroundColor: '#D1D5DB' },

@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ActivityIndicator,
   Alert,
+  AppState,
   SafeAreaView,
   StyleSheet,
   Text,
@@ -34,6 +35,10 @@ import SettingsModal from './src/components/SettingsModal';
 import FullscreenPhotoModal from './src/components/FullscreenPhotoModal';
 import GridGalleryModal from './src/components/GridGalleryModal';
 
+const PHOTO_MEDIA_TYPE = MediaLibrary.MediaType?.photo || 'photo';
+const VIDEO_MEDIA_TYPE = MediaLibrary.MediaType?.video || 'video';
+const MAX_ACTIVE_PREFETCH = Math.min(Math.max(PREFETCH_AHEAD || 3, 2), 4);
+
 export default function App() {
   const [permission, requestPermission] = MediaLibrary.usePermissions();
   const [loading, setLoading] = useState(true);
@@ -47,62 +52,94 @@ export default function App() {
   const [totalGalleryCount, setTotalGalleryCount] = useState(0);
   const [assetMap, setAssetMap] = useState({});
   const [index, setIndex] = useState(0);
+  const [sessionSortedCount, setSessionSortedCount] = useState(0);
 
-  // Dicționar unic O(1) pentru decizii: { [assetId]: 'memory' | 'work' | 'trash' | 'fav' | 'keep' }
   const [decisionsMap, setDecisionsMap] = useState({});
   const [history, setHistory] = useState([]);
 
   const [themeMode, setThemeMode] = useState('amoled');
   const [hideSorted, setHideSorted] = useState(false);
   const [swipeActionEnabled, setSwipeActionEnabled] = useState(true);
+  const [videoMode, setVideoMode] = useState('include');
+  const [hapticsEnabled, setHapticsEnabled] = useState(true);
+  const [confirmDeleteEnabled, setConfirmDeleteEnabled] = useState(true);
+  const [newestFirst, setNewestFirst] = useState(true);
+
   const [trashModalVisible, setTrashModalVisible] = useState(false);
   const [settingsModalVisible, setSettingsModalVisible] = useState(false);
   const [gridModalVisible, setGridModalVisible] = useState(false);
   const [fullscreenAsset, setFullscreenAsset] = useState(null);
 
-  const endCursorRef = useRef(null);
-  const hasNextPageRef = useRef(true);
+  const photoCursorRef = useRef(null);
+  const photoHasNextRef = useRef(true);
+  const videoCursorRef = useRef(null);
+  const videoHasNextRef = useRef(true);
+
   const seenIdsRef = useRef(new Set());
+  const checkedNativeFavIdsRef = useRef(new Set());
   const pendingWritesRef = useRef(0);
   const latestStateRef = useRef({
     decisionsMap: {},
     themeMode: 'amoled',
     hideSorted: false,
     swipeActionEnabled: true,
+    videoMode: 'include',
+    hapticsEnabled: true,
+    confirmDeleteEnabled: true,
+    newestFirst: true,
   });
   const isFetchingRef = useRef(false);
 
-  const buildStoragePayload = useCallback((mapObj, theme, hide, swipe) => {
-    const kept = [];
-    const trash = [];
-    const fav = [];
-    const memories = [];
-    const work = [];
+  const notifyHaptic = useCallback(
+    (type = 'light') => {
+      if (!hapticsEnabled) return;
+      triggerHaptic(type);
+    },
+    [hapticsEnabled]
+  );
 
-    Object.entries(mapObj).forEach(([id, tag]) => {
-      if (tag === 'trash') trash.push(id);
-      else if (tag === 'work') work.push(id);
-      else if (tag === 'fav') {
-        kept.push(id);
-        fav.push(id);
-        memories.push(id);
-      } else if (tag === 'memory' || tag === 'keep') {
-        kept.push(id);
-        memories.push(id);
-      }
-    });
+  const hasNextPage = photoHasNextRef.current || videoHasNextRef.current;
 
-    return {
-      kept,
-      trash,
-      fav,
-      memories,
-      work,
-      themeMode: theme,
-      hideSorted: hide,
-      swipeActionEnabled: swipe,
-    };
-  }, []);
+  const buildStoragePayload = useCallback(
+    (mapObj, theme, hide, swipe, vidMode, haptics, confirmDel, newest) => {
+      const kept = [];
+      const trash = [];
+      const fav = [];
+      const memories = [];
+      const work = [];
+
+      Object.entries(mapObj).forEach(([id, tag]) => {
+        if (tag === 'trash') trash.push(id);
+        else if (tag === 'work') work.push(id);
+        else if (tag === 'fav') {
+          kept.push(id);
+          fav.push(id);
+          memories.push(id);
+        } else if (tag === 'memory' || tag === 'keep') {
+          kept.push(id);
+          memories.push(id);
+        }
+      });
+
+      return {
+        version: 1,
+        exportedAt: new Date().toISOString(),
+        kept,
+        trash,
+        fav,
+        memories,
+        work,
+        themeMode: theme,
+        hideSorted: hide,
+        swipeActionEnabled: swipe,
+        videoMode: vidMode,
+        hapticsEnabled: haptics,
+        confirmDeleteEnabled: confirmDel,
+        newestFirst: newest,
+      };
+    },
+    []
+  );
 
   const flushStorage = useCallback(
     async (overrideRef = null) => {
@@ -112,11 +149,15 @@ export default function App() {
         current.decisionsMap,
         current.themeMode,
         current.hideSorted,
-        current.swipeActionEnabled
+        current.swipeActionEnabled,
+        current.videoMode,
+        current.hapticsEnabled,
+        current.confirmDeleteEnabled,
+        current.newestFirst
       );
       try {
         await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
-      } catch (e) {
+      } catch {
         // Ignorăm erorile ocazionale de scriere
       }
     },
@@ -124,12 +165,26 @@ export default function App() {
   );
 
   const schedulePersist = useCallback(
-    (nextMap, nextTheme, nextHide, nextSwipe, force = false) => {
+    (
+      nextMap,
+      nextTheme,
+      nextHide,
+      nextSwipe,
+      nextVideoMode,
+      nextHaptics,
+      nextConfirmDel,
+      nextNewest,
+      force = false
+    ) => {
       const nextRef = {
         decisionsMap: nextMap,
         themeMode: nextTheme,
         hideSorted: nextHide,
         swipeActionEnabled: nextSwipe,
+        videoMode: nextVideoMode,
+        hapticsEnabled: nextHaptics,
+        confirmDeleteEnabled: nextConfirmDel,
+        newestFirst: nextNewest,
       };
       latestStateRef.current = nextRef;
       pendingWritesRef.current += 1;
@@ -141,7 +196,145 @@ export default function App() {
     [flushStorage]
   );
 
-  // Derivăm rapid listele doar când se schimbă decisionsMap
+  const persistCurrentPrefs = useCallback(
+    (overrides = {}) => {
+      const nextTheme = overrides.themeMode ?? themeMode;
+      const nextHide = overrides.hideSorted ?? hideSorted;
+      const nextSwipe = overrides.swipeActionEnabled ?? swipeActionEnabled;
+      const nextVideo = overrides.videoMode ?? videoMode;
+      const nextHaptics = overrides.hapticsEnabled ?? hapticsEnabled;
+      const nextConfirm = overrides.confirmDeleteEnabled ?? confirmDeleteEnabled;
+      const nextNewest = overrides.newestFirst ?? newestFirst;
+
+      schedulePersist(
+        decisionsMap,
+        nextTheme,
+        nextHide,
+        nextSwipe,
+        nextVideo,
+        nextHaptics,
+        nextConfirm,
+        nextNewest,
+        true
+      );
+    },
+    [
+      decisionsMap,
+      themeMode,
+      hideSorted,
+      swipeActionEnabled,
+      videoMode,
+      hapticsEnabled,
+      confirmDeleteEnabled,
+      newestFirst,
+      schedulePersist,
+    ]
+  );
+
+  const applySavedDataObject = useCallback(
+    (saved = {}) => {
+      const initMap = {};
+      (saved.kept || []).forEach((id) => {
+        initMap[id] = 'memory';
+      });
+      (saved.memories || []).forEach((id) => {
+        initMap[id] = 'memory';
+      });
+      (saved.fav || []).forEach((id) => {
+        initMap[id] = 'fav';
+      });
+      (saved.work || []).forEach((id) => {
+        initMap[id] = 'work';
+      });
+      (saved.trash || []).forEach((id) => {
+        initMap[id] = 'trash';
+      });
+
+      const themeInit = saved.themeMode === 'white' ? 'white' : 'amoled';
+      const hideSortedInit = Boolean(saved.hideSorted);
+      const swipeInit =
+        typeof saved.swipeActionEnabled === 'boolean'
+          ? saved.swipeActionEnabled
+          : true;
+      const videoInit = ['include', 'exclude', 'only'].includes(saved.videoMode)
+        ? saved.videoMode
+        : 'include';
+      const hapticsInit =
+        typeof saved.hapticsEnabled === 'boolean' ? saved.hapticsEnabled : true;
+      const confirmDelInit =
+        typeof saved.confirmDeleteEnabled === 'boolean'
+          ? saved.confirmDeleteEnabled
+          : true;
+      const newestInit =
+        typeof saved.newestFirst === 'boolean' ? saved.newestFirst : true;
+
+      latestStateRef.current = {
+        decisionsMap: initMap,
+        themeMode: themeInit,
+        hideSorted: hideSortedInit,
+        swipeActionEnabled: swipeInit,
+        videoMode: videoInit,
+        hapticsEnabled: hapticsInit,
+        confirmDeleteEnabled: confirmDelInit,
+        newestFirst: newestInit,
+      };
+
+      setDecisionsMap(initMap);
+      setThemeMode(themeInit);
+      setHideSorted(hideSortedInit);
+      setSwipeActionEnabled(swipeInit);
+      setVideoMode(videoInit);
+      setHapticsEnabled(hapticsInit);
+      setConfirmDeleteEnabled(confirmDelInit);
+      setNewestFirst(newestInit);
+      setHistory([]);
+      setIndex(0);
+
+      flushStorage(latestStateRef.current);
+    },
+    [flushStorage]
+  );
+
+  const exportProgressJson = useCallback(() => {
+    const payload = buildStoragePayload(
+      decisionsMap,
+      themeMode,
+      hideSorted,
+      swipeActionEnabled,
+      videoMode,
+      hapticsEnabled,
+      confirmDeleteEnabled,
+      newestFirst
+    );
+    return JSON.stringify(payload, null, 2);
+  }, [
+    buildStoragePayload,
+    decisionsMap,
+    themeMode,
+    hideSorted,
+    swipeActionEnabled,
+    videoMode,
+    hapticsEnabled,
+    confirmDeleteEnabled,
+    newestFirst,
+  ]);
+
+  const importProgressJson = useCallback(
+    (rawJson) => {
+      try {
+        const parsed = JSON.parse(rawJson);
+        if (!parsed || typeof parsed !== 'object') {
+          return { ok: false, error: 'JSON invalid.' };
+        }
+        applySavedDataObject(parsed);
+        return { ok: true };
+      } catch (e) {
+        return { ok: false, error: e?.message || 'Eroare la parsarea JSON-ului.' };
+      }
+    },
+    [applySavedDataObject]
+  );
+
   const { keptIds, trashIds, favIds, memoriesIds, workIds } = useMemo(() => {
     const kept = [];
     const trash = [];
@@ -173,49 +366,115 @@ export default function App() {
 
   const handleToggleThemeMode = async (nextTheme) => {
     setThemeMode(nextTheme);
-    schedulePersist(decisionsMap, nextTheme, hideSorted, swipeActionEnabled, true);
+    persistCurrentPrefs({ themeMode: nextTheme });
   };
 
   const handleToggleHideSorted = async (value) => {
     setHideSorted(value);
     setIndex(0);
-    schedulePersist(decisionsMap, themeMode, value, swipeActionEnabled, true);
+    persistCurrentPrefs({ hideSorted: value });
   };
 
-  const handleToggleSwipeMode = async (value) => {
-    setSwipeActionEnabled(value);
-    schedulePersist(decisionsMap, themeMode, hideSorted, value, true);
+  const handleToggleSwipeMode = useCallback(
+    async (value) => {
+      setSwipeActionEnabled(value);
+      persistCurrentPrefs({ swipeActionEnabled: value });
+    },
+    [persistCurrentPrefs]
+  );
+
+  const handleQuickToggleSwipeMode = useCallback(() => {
+    notifyHaptic('light');
+    handleToggleSwipeMode(!swipeActionEnabled);
+  }, [notifyHaptic, handleToggleSwipeMode, swipeActionEnabled]);
+
+  const handleToggleHaptics = async (value) => {
+    setHapticsEnabled(value);
+    persistCurrentPrefs({ hapticsEnabled: value });
   };
+
+  const handleToggleConfirmDelete = async (value) => {
+    setConfirmDeleteEnabled(value);
+    persistCurrentPrefs({ confirmDeleteEnabled: value });
+  };
+
+  const handleToggleNewestFirst = async (value) => {
+    setNewestFirst(value);
+    setIndex(0);
+    persistCurrentPrefs({ newestFirst: value });
+  };
+
+  const handleChangeVideoMode = useCallback(
+    async (nextMode) => {
+      if (!['include', 'exclude', 'only'].includes(nextMode)) return;
+      setVideoMode(nextMode);
+      setIndex(0);
+      if (nextMode === 'only') {
+        setSelectedFilter('VIDEOS');
+      } else if (selectedFilter === 'VIDEOS') {
+        setSelectedFilter('ALL');
+      }
+      persistCurrentPrefs({ videoMode: nextMode });
+    },
+    [selectedFilter, persistCurrentPrefs]
+  );
 
   const fetchAllRemainingPhotos = useCallback(async (showSpinner = true) => {
-    if (isFetchingRef.current || !hasNextPageRef.current) return;
+    if (
+      isFetchingRef.current ||
+      (!photoHasNextRef.current && !videoHasNextRef.current)
+    ) {
+      return;
+    }
     isFetchingRef.current = true;
     if (showSpinner) setLoadingMore(true);
 
     try {
       let allNew = [];
-      let latestTotal = null;
-      let loops = 0;
+      let totalPhotos = 0;
+      let totalVideos = 0;
 
-      while (hasNextPageRef.current && loops < 200) {
+      let loops = 0;
+      while (photoHasNextRef.current && loops < 250) {
         loops += 1;
         const page = await getAssetsAsync({
-          mediaType: MediaLibrary.MediaType.photo,
+          mediaType: PHOTO_MEDIA_TYPE,
           first: FETCH_PAGE_SIZE,
-          after: endCursorRef.current || undefined,
+          after: photoCursorRef.current || undefined,
         });
+        if (typeof page.totalCount === 'number') totalPhotos = page.totalCount;
+        photoCursorRef.current = page.endCursor || null;
+        photoHasNextRef.current = Boolean(page.hasNextPage);
 
-        if (typeof page.totalCount === 'number') latestTotal = page.totalCount;
-        endCursorRef.current = page.endCursor || null;
-        hasNextPageRef.current = Boolean(page.hasNextPage);
-
-        const batch = page.assets || [];
+        const batch = (page.assets || []).map((a) => ({
+          ...a,
+          mediaType: a.mediaType || PHOTO_MEDIA_TYPE,
+        }));
         const fresh = batch.filter((a) => !seenIdsRef.current.has(a.id));
         fresh.forEach((a) => seenIdsRef.current.add(a.id));
         allNew = [...allNew, ...fresh];
       }
 
-      if (typeof latestTotal === 'number') setTotalGalleryCount(latestTotal);
+      loops = 0;
+      while (videoHasNextRef.current && loops < 250) {
+        loops += 1;
+        const page = await getAssetsAsync({
+          mediaType: VIDEO_MEDIA_TYPE,
+          first: FETCH_PAGE_SIZE,
+          after: videoCursorRef.current || undefined,
+        });
+        if (typeof page.totalCount === 'number') totalVideos = page.totalCount;
+        videoCursorRef.current = page.endCursor || null;
+        videoHasNextRef.current = Boolean(page.hasNextPage);
+
+        const batch = (page.assets || []).map((a) => ({
+          ...a,
+          mediaType: VIDEO_MEDIA_TYPE,
+        }));
+        const fresh = batch.filter((a) => !seenIdsRef.current.has(a.id));
+        fresh.forEach((a) => seenIdsRef.current.add(a.id));
+        allNew = [...allNew, ...fresh];
+      }
 
       if (allNew.length > 0) {
         setAssetMap((prev) => {
@@ -225,9 +484,19 @@ export default function App() {
           });
           return next;
         });
-        setAllGalleryAssets((prev) => [...prev, ...allNew]);
-      } else if (typeof latestTotal !== 'number') {
-        setTotalGalleryCount((prev) => Math.max(prev, seenIdsRef.current.size));
+        setAllGalleryAssets((prev) => {
+          const merged = [...prev, ...allNew];
+          if (!photoHasNextRef.current && !videoHasNextRef.current) {
+            setTotalGalleryCount(merged.length);
+          } else {
+            setTotalGalleryCount(
+              Math.max(merged.length, totalPhotos + totalVideos)
+            );
+          }
+          return merged;
+        });
+      } else if (!photoHasNextRef.current && !videoHasNextRef.current) {
+        setTotalGalleryCount(seenIdsRef.current.size);
       }
     } catch (e) {
       Alert.alert('Eroare galerie', e?.message || String(e));
@@ -241,60 +510,83 @@ export default function App() {
     async (resetStorage = false) => {
       setLoading(true);
       try {
-        const initMap = {};
-        let themeInit = 'amoled';
-        let hideSortedInit = false;
-        let swipeInit = true;
-
+        let saved = {};
         if (resetStorage) {
           await AsyncStorage.removeItem(STORAGE_KEY);
         } else {
           const savedRaw = await AsyncStorage.getItem(STORAGE_KEY);
-          const saved = savedRaw ? JSON.parse(savedRaw) : {};
-          (saved.kept || []).forEach((id) => {
-            initMap[id] = 'memory';
-          });
-          (saved.memories || []).forEach((id) => {
-            initMap[id] = 'memory';
-          });
-          (saved.fav || []).forEach((id) => {
-            initMap[id] = 'fav';
-          });
-          (saved.work || []).forEach((id) => {
-            initMap[id] = 'work';
-          });
-          (saved.trash || []).forEach((id) => {
-            initMap[id] = 'trash';
-          });
-
-          themeInit = saved.themeMode === 'white' ? 'white' : 'amoled';
-          hideSortedInit = Boolean(saved.hideSorted);
-          swipeInit =
-            typeof saved.swipeActionEnabled === 'boolean'
-              ? saved.swipeActionEnabled
-              : true;
+          saved = savedRaw ? JSON.parse(savedRaw) : {};
         }
+
+        const initMap = {};
+        (saved.kept || []).forEach((id) => {
+          initMap[id] = 'memory';
+        });
+        (saved.memories || []).forEach((id) => {
+          initMap[id] = 'memory';
+        });
+        (saved.fav || []).forEach((id) => {
+          initMap[id] = 'fav';
+        });
+        (saved.work || []).forEach((id) => {
+          initMap[id] = 'work';
+        });
+        (saved.trash || []).forEach((id) => {
+          initMap[id] = 'trash';
+        });
+
+        const themeInit = saved.themeMode === 'white' ? 'white' : 'amoled';
+        const hideSortedInit = Boolean(saved.hideSorted);
+        const swipeInit =
+          typeof saved.swipeActionEnabled === 'boolean'
+            ? saved.swipeActionEnabled
+            : true;
+        const videoInit = ['include', 'exclude', 'only'].includes(saved.videoMode)
+          ? saved.videoMode
+          : 'include';
+        const hapticsInit =
+          typeof saved.hapticsEnabled === 'boolean'
+            ? saved.hapticsEnabled
+            : true;
+        const confirmDelInit =
+          typeof saved.confirmDeleteEnabled === 'boolean'
+            ? saved.confirmDeleteEnabled
+            : true;
+        const newestInit =
+          typeof saved.newestFirst === 'boolean' ? saved.newestFirst : true;
 
         latestStateRef.current = {
           decisionsMap: initMap,
           themeMode: themeInit,
           hideSorted: hideSortedInit,
           swipeActionEnabled: swipeInit,
+          videoMode: videoInit,
+          hapticsEnabled: hapticsInit,
+          confirmDeleteEnabled: confirmDelInit,
+          newestFirst: newestInit,
         };
         seenIdsRef.current = new Set();
-        endCursorRef.current = null;
-        hasNextPageRef.current = true;
+        checkedNativeFavIdsRef.current = new Set();
+        photoCursorRef.current = null;
+        photoHasNextRef.current = true;
+        videoCursorRef.current = null;
+        videoHasNextRef.current = true;
         isFetchingRef.current = false;
 
         setDecisionsMap(initMap);
         setThemeMode(themeInit);
         setHideSorted(hideSortedInit);
         setSwipeActionEnabled(swipeInit);
+        setVideoMode(videoInit);
+        setHapticsEnabled(hapticsInit);
+        setConfirmDeleteEnabled(confirmDelInit);
+        setNewestFirst(newestInit);
         setHistory([]);
+        setSessionSortedCount(0);
         setAllGalleryAssets([]);
         setTotalGalleryCount(0);
         setShuffledIds([]);
-        setSelectedFilter('ALL');
+        setSelectedFilter(videoInit === 'only' ? 'VIDEOS' : 'ALL');
         setScreen('menu');
         setIndex(0);
         setGridModalVisible(false);
@@ -320,15 +612,50 @@ export default function App() {
   }, [permission?.granted, permission?.accessPrivileges, initGallery]);
 
   useEffect(() => {
+    const sub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'background' || nextState === 'inactive') {
+        flushStorage();
+      }
+    });
     return () => {
+      sub.remove();
       flushStorage();
     };
   }, [flushStorage]);
 
+  const orderedAssets = useMemo(() => {
+    const list = [...allGalleryAssets];
+    list.sort((a, b) => {
+      const ta = a.creationTime || 0;
+      const tb = b.creationTime || 0;
+      return newestFirst ? tb - ta : ta - tb;
+    });
+    return list;
+  }, [allGalleryAssets, newestFirst]);
+
+  const mediaFilteredAssets = useMemo(() => {
+    if (selectedFilter === 'VIDEOS' || videoMode === 'only') {
+      return orderedAssets.filter((item) => item.mediaType === VIDEO_MEDIA_TYPE);
+    }
+    if (videoMode === 'exclude') {
+      return orderedAssets.filter((item) => item.mediaType !== VIDEO_MEDIA_TYPE);
+    }
+    return orderedAssets;
+  }, [orderedAssets, videoMode, selectedFilter]);
+
+  const videosCount = useMemo(() => {
+    const base = orderedAssets.filter(
+      (item) => item.mediaType === VIDEO_MEDIA_TYPE
+    );
+    return hideSorted
+      ? base.filter((item) => !decisionsMap[item.id]).length
+      : base.length;
+  }, [orderedAssets, hideSorted, decisionsMap]);
+
   const browsableAssets = useMemo(() => {
-    if (!hideSorted) return allGalleryAssets;
-    return allGalleryAssets.filter((item) => !decisionsMap[item.id]);
-  }, [allGalleryAssets, hideSorted, decisionsMap]);
+    if (!hideSorted) return mediaFilteredAssets;
+    return mediaFilteredAssets.filter((item) => !decisionsMap[item.id]);
+  }, [mediaFilteredAssets, hideSorted, decisionsMap]);
 
   const last24hAssets = useMemo(
     () => browsableAssets.filter((item) => isWithinLast24Hours(item.creationTime)),
@@ -336,7 +663,11 @@ export default function App() {
   );
 
   const screenshotsAssets = useMemo(
-    () => browsableAssets.filter(isLikelyScreenshot),
+    () =>
+      browsableAssets.filter(
+        (item) =>
+          item.mediaType !== VIDEO_MEDIA_TYPE && isLikelyScreenshot(item)
+      ),
     [browsableAssets]
   );
 
@@ -351,19 +682,38 @@ export default function App() {
       .map((key) => ({ key, count: counts[key] }));
   }, [browsableAssets]);
 
-  const exactAllCount = hideSorted
-    ? browsableAssets.length
-    : Math.max(totalGalleryCount, allGalleryAssets.length);
+  const exactAllCount = useMemo(() => {
+    if (videoMode === 'include' && selectedFilter === 'ALL') {
+      if (hideSorted) return browsableAssets.length;
+      return !hasNextPage
+        ? orderedAssets.length
+        : Math.max(orderedAssets.length, totalGalleryCount);
+    }
+    return browsableAssets.length;
+  }, [
+    videoMode,
+    selectedFilter,
+    hideSorted,
+    browsableAssets.length,
+    orderedAssets.length,
+    totalGalleryCount,
+    hasNextPage,
+  ]);
 
   const queue = useMemo(() => {
+    if (selectedFilter === 'VIDEOS') {
+      return browsableAssets;
+    }
     if (selectedFilter === 'MEMORIES') {
-      return allGalleryAssets.filter((item) => {
+      return mediaFilteredAssets.filter((item) => {
         const t = decisionsMap[item.id];
         return t === 'memory' || t === 'fav' || t === 'keep';
       });
     }
     if (selectedFilter === 'WORK') {
-      return allGalleryAssets.filter((item) => decisionsMap[item.id] === 'work');
+      return mediaFilteredAssets.filter(
+        (item) => decisionsMap[item.id] === 'work'
+      );
     }
     if (selectedFilter === 'LAST_24H') return last24hAssets;
     if (selectedFilter === 'SCREENSHOTS') return screenshotsAssets;
@@ -384,7 +734,7 @@ export default function App() {
     }
     return browsableAssets;
   }, [
-    allGalleryAssets,
+    mediaFilteredAssets,
     browsableAssets,
     decisionsMap,
     last24hAssets,
@@ -393,11 +743,37 @@ export default function App() {
     shuffledIds,
   ]);
 
+  const hasUndecidedAhead = useMemo(() => {
+    for (let i = index + 1; i < queue.length; i += 1) {
+      if (!decisionsMap[queue[i].id]) return true;
+    }
+    return false;
+  }, [queue, index, decisionsMap]);
+
+  const handleJumpToNextUndecided = useCallback(() => {
+    notifyHaptic('light');
+    for (let i = index + 1; i < queue.length; i += 1) {
+      if (!decisionsMap[queue[i].id]) {
+        setIndex(i);
+        return;
+      }
+    }
+  }, [queue, index, decisionsMap, notifyHaptic]);
+
   const startSortingFilter = useCallback(
     (filterKey) => {
-      triggerHaptic('light');
+      notifyHaptic('light');
+      const nextList =
+        filterKey === 'VIDEOS'
+          ? orderedAssets.filter(
+              (item) =>
+                item.mediaType === VIDEO_MEDIA_TYPE &&
+                (!hideSorted || !decisionsMap[item.id])
+            )
+          : browsableAssets;
+
       if (filterKey === 'RANDOM') {
-        setShuffledIds(shuffleArray(browsableAssets.map((a) => a.id)));
+        setShuffledIds(shuffleArray(nextList.map((a) => a.id)));
       }
       setFullscreenAsset(null);
       setGridModalVisible(false);
@@ -405,7 +781,7 @@ export default function App() {
       setIndex(0);
       setScreen('sort');
     },
-    [browsableAssets]
+    [orderedAssets, browsableAssets, hideSorted, decisionsMap, notifyHaptic]
   );
 
   const currentAsset = queue[index] || null;
@@ -413,10 +789,67 @@ export default function App() {
   const thirdAsset = queue[index + 2] || null;
 
   useEffect(() => {
+    if (!permission?.granted || screen !== 'sort') return;
+
+    const candidates = [currentAsset, nextAsset, thirdAsset]
+      .filter(Boolean)
+      .filter((asset) => !checkedNativeFavIdsRef.current.has(asset.id));
+
+    if (candidates.length === 0) return;
+
+    candidates.forEach((asset) => checkedNativeFavIdsRef.current.add(asset.id));
+
+    let cancelled = false;
+    Promise.all(
+      candidates.map(async (asset) => {
+        try {
+          const info = await MediaLibrary.getAssetInfoAsync(asset.id);
+          return { id: asset.id, isFavorite: Boolean(info?.isFavorite) };
+        } catch {
+          return { id: asset.id, isFavorite: false };
+        }
+      })
+    ).then((results) => {
+      if (cancelled) return;
+      const nativeFavs = results.filter((r) => r.isFavorite);
+      if (nativeFavs.length === 0) return;
+
+      setDecisionsMap((prev) => {
+        let changed = false;
+        const next = { ...prev };
+        nativeFavs.forEach(({ id }) => {
+          if (next[id] !== 'fav') {
+            next[id] = 'fav';
+            changed = true;
+          }
+        });
+        if (!changed) return prev;
+        schedulePersist(
+          next,
+          latestStateRef.current.themeMode,
+          latestStateRef.current.hideSorted,
+          latestStateRef.current.swipeActionEnabled,
+          latestStateRef.current.videoMode,
+          latestStateRef.current.hapticsEnabled,
+          latestStateRef.current.confirmDeleteEnabled,
+          latestStateRef.current.newestFirst,
+          false
+        );
+        return next;
+      });
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [permission?.granted, screen, currentAsset, nextAsset, thirdAsset, schedulePersist]);
+
+  useEffect(() => {
     if (screen !== 'sort') return;
 
     const nextUris = queue
-      .slice(index + 1, index + 1 + Math.max(PREFETCH_AHEAD, 8))
+      .slice(index + 1, index + 1 + MAX_ACTIVE_PREFETCH)
+      .filter((item) => item?.mediaType !== VIDEO_MEDIA_TYPE)
       .map((item) => item?.uri)
       .filter(Boolean);
 
@@ -428,12 +861,20 @@ export default function App() {
     if (
       permission?.granted &&
       !loading &&
-      remainingInQueue <= 20 &&
-      hasNextPageRef.current
+      remainingInQueue <= 15 &&
+      hasNextPage
     ) {
       fetchAllRemainingPhotos(false);
     }
-  }, [screen, queue, index, permission?.granted, loading, fetchAllRemainingPhotos]);
+  }, [
+    screen,
+    queue,
+    index,
+    permission?.granted,
+    loading,
+    fetchAllRemainingPhotos,
+    hasNextPage,
+  ]);
 
   const advanceToNextPeriodOrFinish = useCallback(() => {
     if (selectedFilter.startsWith('MONTH:')) {
@@ -464,14 +905,82 @@ export default function App() {
         return;
       }
 
+      if (delta < 0) {
+        for (let i = index - 1; i >= 0; i -= 1) {
+          const candidate = queue[i];
+          if (candidate && decisionsMap[candidate.id] !== 'trash') {
+            setIndex(i);
+            return;
+          }
+        }
+        return;
+      }
+
       setIndex((prev) => Math.min(Math.max(prev + delta, 0), queue.length - 1));
     },
-    [queue.length, index, selectedFilter, monthsList]
+    [queue, index, selectedFilter, monthsList, decisionsMap]
   );
 
-  // O(1) commit instant: fără parcurgeri multiple de liste
+  const handleToggleFavorite = useCallback(() => {
+    if (!currentAsset) return;
+    notifyHaptic('light');
+
+    const id = currentAsset.id;
+    const prevDecision = decisionsMap[id] || null;
+    const isCurrentlyFav = prevDecision === 'fav';
+    const nextDecision = isCurrentlyFav ? 'memory' : 'fav';
+
+    const nextMap = {
+      ...decisionsMap,
+      [id]: nextDecision,
+    };
+
+    setDecisionsMap(nextMap);
+    setSessionSortedCount((c) => c + 1);
+    setHistory((prev) => [
+      ...prev,
+      {
+        asset: currentAsset,
+        prevDecision,
+        prevIndex: index,
+        filterKey: selectedFilter,
+      },
+    ]);
+
+    schedulePersist(
+      nextMap,
+      themeMode,
+      hideSorted,
+      swipeActionEnabled,
+      videoMode,
+      hapticsEnabled,
+      confirmDeleteEnabled,
+      newestFirst,
+      true
+    );
+  }, [
+    currentAsset,
+    decisionsMap,
+    index,
+    selectedFilter,
+    schedulePersist,
+    themeMode,
+    hideSorted,
+    swipeActionEnabled,
+    videoMode,
+    hapticsEnabled,
+    confirmDeleteEnabled,
+    newestFirst,
+    notifyHaptic,
+  ]);
+
   const handleCommitDecision = useCallback(
     (decision) => {
+      if (decision === 'fav') {
+        handleToggleFavorite();
+        return;
+      }
+
       if (!currentAsset) return;
       const id = currentAsset.id;
       const prevDecision = decisionsMap[id] || null;
@@ -483,6 +992,7 @@ export default function App() {
         selectedFilter !== 'WORK';
 
       setDecisionsMap(nextMap);
+      setSessionSortedCount((c) => c + 1);
       setHistory((prev) => [
         ...prev,
         {
@@ -506,10 +1016,15 @@ export default function App() {
         themeMode,
         hideSorted,
         swipeActionEnabled,
+        videoMode,
+        hapticsEnabled,
+        confirmDeleteEnabled,
+        newestFirst,
         false
       );
     },
     [
+      handleToggleFavorite,
       currentAsset,
       decisionsMap,
       hideSorted,
@@ -520,12 +1035,16 @@ export default function App() {
       schedulePersist,
       themeMode,
       swipeActionEnabled,
+      videoMode,
+      hapticsEnabled,
+      confirmDeleteEnabled,
+      newestFirst,
     ]
   );
 
   const handleToggleTrashFromGrid = useCallback(
     (assetId) => {
-      triggerHaptic('light');
+      notifyHaptic('light');
       const nextMap = { ...decisionsMap };
       if (nextMap[assetId] === 'trash') {
         delete nextMap[assetId];
@@ -538,23 +1057,45 @@ export default function App() {
         themeMode,
         hideSorted,
         swipeActionEnabled,
+        videoMode,
+        hapticsEnabled,
+        confirmDeleteEnabled,
+        newestFirst,
         false
       );
     },
-    [decisionsMap, themeMode, hideSorted, swipeActionEnabled, schedulePersist]
+    [
+      decisionsMap,
+      themeMode,
+      hideSorted,
+      swipeActionEnabled,
+      videoMode,
+      hapticsEnabled,
+      confirmDeleteEnabled,
+      newestFirst,
+      schedulePersist,
+      notifyHaptic,
+    ]
   );
 
-  const handleJumpToIndexFromGrid = useCallback((targetIdx) => {
-    triggerHaptic('light');
-    setIndex(targetIdx);
-    setGridModalVisible(false);
-  }, []);
+  const handleJumpToIndexFromGrid = useCallback(
+    (targetIdx) => {
+      notifyHaptic('light');
+      setIndex(targetIdx);
+      setGridModalVisible(false);
+    },
+    [notifyHaptic]
+  );
 
   const handleUndo = useCallback(() => {
     const last = history[history.length - 1];
     if (!last) return;
 
-    triggerHaptic('light');
+    if (last.asset?.id && decisionsMap[last.asset.id] === 'trash') {
+      return;
+    }
+
+    notifyHaptic('light');
     const id = last.asset.id;
     const nextMap = { ...decisionsMap };
     if (last.prevDecision) {
@@ -571,7 +1112,17 @@ export default function App() {
     }
 
     setIndex(last.prevIndex);
-    schedulePersist(nextMap, themeMode, hideSorted, swipeActionEnabled, true);
+    schedulePersist(
+      nextMap,
+      themeMode,
+      hideSorted,
+      swipeActionEnabled,
+      videoMode,
+      hapticsEnabled,
+      confirmDeleteEnabled,
+      newestFirst,
+      true
+    );
   }, [
     history,
     decisionsMap,
@@ -580,11 +1131,16 @@ export default function App() {
     themeMode,
     hideSorted,
     swipeActionEnabled,
+    videoMode,
+    hapticsEnabled,
+    confirmDeleteEnabled,
+    newestFirst,
+    notifyHaptic,
   ]);
 
   const handleRemoveFromTrash = useCallback(
     (assetId) => {
-      triggerHaptic('light');
+      notifyHaptic('light');
       const nextMap = { ...decisionsMap };
       delete nextMap[assetId];
       setDecisionsMap(nextMap);
@@ -592,16 +1148,38 @@ export default function App() {
       const restoredIdx = queue.findIndex((item) => item.id === assetId);
       if (restoredIdx >= 0) setIndex(restoredIdx);
 
-      schedulePersist(nextMap, themeMode, hideSorted, swipeActionEnabled, true);
+      schedulePersist(
+        nextMap,
+        themeMode,
+        hideSorted,
+        swipeActionEnabled,
+        videoMode,
+        hapticsEnabled,
+        confirmDeleteEnabled,
+        newestFirst,
+        true
+      );
     },
-    [decisionsMap, queue, schedulePersist, themeMode, hideSorted, swipeActionEnabled]
+    [
+      decisionsMap,
+      queue,
+      schedulePersist,
+      themeMode,
+      hideSorted,
+      swipeActionEnabled,
+      videoMode,
+      hapticsEnabled,
+      confirmDeleteEnabled,
+      newestFirst,
+      notifyHaptic,
+    ]
   );
 
-  const handleBatchDelete = async () => {
+  const executeBatchDelete = useCallback(async () => {
     if (trashIds.length === 0) return;
 
     try {
-      triggerHaptic('medium');
+      notifyHaptic('medium');
       const deleted = await deleteAssetsAsync(trashIds);
       if (deleted) {
         const deletedSet = new Set(trashIds);
@@ -623,14 +1201,51 @@ export default function App() {
           themeMode,
           hideSorted,
           swipeActionEnabled,
+          videoMode,
+          hapticsEnabled,
+          confirmDeleteEnabled,
+          newestFirst,
           true
         );
-        Alert.alert('Gata', 'Pozele selectate au fost șterse din galerie.');
+        Alert.alert('Gata', 'Elementele selectate au fost șterse din galerie.');
       }
     } catch (e) {
       Alert.alert('Eroare la ștergere', e?.message || String(e));
     }
-  };
+  }, [
+    trashIds,
+    decisionsMap,
+    themeMode,
+    hideSorted,
+    swipeActionEnabled,
+    videoMode,
+    hapticsEnabled,
+    confirmDeleteEnabled,
+    newestFirst,
+    schedulePersist,
+    notifyHaptic,
+  ]);
+
+  const handleBatchDelete = useCallback(async () => {
+    if (trashIds.length === 0) return;
+    if (!confirmDeleteEnabled) {
+      await executeBatchDelete();
+      return;
+    }
+
+    Alert.alert(
+      `Ștergi definitiv ${trashIds.length} elemente?`,
+      'Vor fi eliminate din galeria telefonului.',
+      [
+        { text: 'Anulează', style: 'cancel' },
+        {
+          text: 'Șterge',
+          style: 'destructive',
+          onPress: executeBatchDelete,
+        },
+      ]
+    );
+  }, [trashIds.length, confirmDeleteEnabled, executeBatchDelete]);
 
   const handleConfirmReset = () => {
     Alert.alert(
@@ -648,14 +1263,20 @@ export default function App() {
   };
 
   const activeFilterLabel = useMemo(() => {
+    if (selectedFilter === 'VIDEOS') return 'Doar videouri';
     if (selectedFilter === 'MEMORIES') return 'Amintiri';
     if (selectedFilter === 'WORK') return 'Muncă / Foi';
     if (selectedFilter === 'LAST_24H') return 'Ultimele 24h';
     if (selectedFilter === 'RANDOM') return 'Random';
     if (selectedFilter === 'SCREENSHOTS') return 'Capturi de ecran';
     if (selectedFilter.startsWith('MONTH:')) return selectedFilter.replace('MONTH:', '');
-    return 'Toate';
-  }, [selectedFilter]);
+    return videoMode === 'exclude' ? 'Doar poze' : 'Toate';
+  }, [selectedFilter, videoMode]);
+
+  const isCurrentAssetFavorite = useMemo(() => {
+    if (!currentAsset) return false;
+    return decisionsMap[currentAsset.id] === 'fav';
+  }, [currentAsset, decisionsMap]);
 
   const currentDecisionTag = useMemo(() => {
     if (!currentAsset) return null;
@@ -685,7 +1306,7 @@ export default function App() {
         <SafeAreaView style={[styles.center, { backgroundColor: rootBg }]}>
           <Text style={[styles.title, { color: rootText }]}>Sortator</Text>
           <Text style={[styles.subtitle, { color: rootSub }]}>
-            Avem nevoie de acces la poze ca să le poți sorta rapid.
+            Avem nevoie de acces la galerie ca să poți sorta rapid.
           </Text>
           <TouchableOpacity style={styles.primaryBtn} onPress={requestPermission}>
             <Text style={styles.primaryBtnText}>Permite accesul la galerie</Text>
@@ -712,6 +1333,9 @@ export default function App() {
         <OrganizeMenuScreen
           themeMode={themeMode}
           hideSorted={hideSorted}
+          videoMode={videoMode}
+          newestFirst={newestFirst}
+          videosCount={videosCount}
           keptCount={keptIds.length}
           favCount={favIds.length}
           trashCount={trashIds.length}
@@ -722,11 +1346,13 @@ export default function App() {
           last24hCount={last24hAssets.length}
           screenshotsCount={screenshotsAssets.length}
           monthsList={monthsList}
-          hasNextPage={hasNextPageRef.current}
+          hasNextPage={hasNextPage}
           loadingMore={loadingMore}
           onOpenSettings={() => setSettingsModalVisible(true)}
           onOpenTrash={() => setTrashModalVisible(true)}
           onSelectFilter={startSortingFilter}
+          onChangeVideoMode={handleChangeVideoMode}
+          onToggleNewestFirst={handleToggleNewestFirst}
           onLoadAllRemaining={() => fetchAllRemainingPhotos(true)}
         />
       ) : (
@@ -735,26 +1361,33 @@ export default function App() {
           activeFilterLabel={activeFilterLabel}
           currentAsset={currentAsset}
           nextAsset={nextAsset}
-          thirdAsset={thirdAsset}
           index={index}
           totalInQueue={queue.length}
+          sessionSortedCount={sessionSortedCount}
+          hasUndecidedAhead={hasUndecidedAhead}
           currentDecisionTag={currentDecisionTag}
+          isCurrentAssetFavorite={isCurrentAssetFavorite}
           swipeActionEnabled={swipeActionEnabled}
+          hapticsEnabled={hapticsEnabled}
           trashCount={trashIds.length}
           canUndo={history.length > 0}
           loadingMore={loadingMore}
           onBackToMenu={() => setScreen('menu')}
           onOpenGrid={() => {
-            triggerHaptic('light');
+            notifyHaptic('light');
             setGridModalVisible(true);
           }}
           onOpenSettings={() => setSettingsModalVisible(true)}
           onOpenTrash={() => setTrashModalVisible(true)}
+          onBatchDelete={handleBatchDelete}
+          onJumpToNextUndecided={handleJumpToNextUndecided}
+          onQuickToggleSwipeMode={handleQuickToggleSwipeMode}
           onOpenFullscreen={(asset) => {
-            triggerHaptic('light');
+            notifyHaptic('light');
             setFullscreenAsset(asset);
           }}
           onCommitDecision={handleCommitDecision}
+          onToggleFavorite={handleToggleFavorite}
           onNavigateStep={handleNavigateStep}
           onUndo={handleUndo}
         />
@@ -794,9 +1427,19 @@ export default function App() {
           themeMode={themeMode}
           hideSorted={hideSorted}
           swipeActionEnabled={swipeActionEnabled}
+          videoMode={videoMode}
+          hapticsEnabled={hapticsEnabled}
+          confirmDeleteEnabled={confirmDeleteEnabled}
+          newestFirst={newestFirst}
           onToggleThemeMode={handleToggleThemeMode}
           onToggleHideSorted={handleToggleHideSorted}
           onToggleSwipeAction={handleToggleSwipeMode}
+          onChangeVideoMode={handleChangeVideoMode}
+          onToggleHaptics={handleToggleHaptics}
+          onToggleConfirmDelete={handleToggleConfirmDelete}
+          onToggleNewestFirst={handleToggleNewestFirst}
+          onExportJson={exportProgressJson}
+          onImportJson={importProgressJson}
           onResetPress={handleConfirmReset}
           onClose={() => setSettingsModalVisible(false)}
         />
@@ -806,7 +1449,7 @@ export default function App() {
         <FullscreenPhotoModal
           asset={fullscreenAsset}
           onClose={() => {
-            triggerHaptic('light');
+            notifyHaptic('light');
             setFullscreenAsset(null);
           }}
         />
