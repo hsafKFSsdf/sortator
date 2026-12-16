@@ -9,6 +9,7 @@ import {
   View,
 } from 'react-native';
 import { Image } from 'expo-image';
+import { Ionicons } from '@expo/vector-icons';
 import { THUMB_SIZE } from '../constants/sortator';
 
 export default function TrashModal({
@@ -30,8 +31,12 @@ export default function TrashModal({
           <Text style={styles.modalTitle}>
             Coș de ștergere ({trashIds.length})
           </Text>
-          <TouchableOpacity style={styles.closeBtn} onPress={onClose}>
-            <Text style={styles.closeBtnText}>Închide</Text>
+          <TouchableOpacity
+            style={styles.closeIconBtn}
+            onPress={onClose}
+            accessibilityLabel="Închide"
+          >
+            <Ionicons name="close" size={18} color="#E5E7EB" />
           </TouchableOpacity>
         </View>
 
@@ -50,6 +55,7 @@ export default function TrashModal({
               <TouchableOpacity
                 style={styles.thumbItem}
                 onPress={() => onRemoveFromTrash(id)}
+                accessibilityLabel="Scoate din coș"
               >
                 {asset?.uri ? (
                   <Image
@@ -60,11 +66,11 @@ export default function TrashModal({
                   />
                 ) : (
                   <View style={styles.thumbFallback}>
-                    <Text style={styles.thumbFallbackText}>ID</Text>
+                    <Ionicons name="image-outline" size={20} color="#9CA3AF" />
                   </View>
                 )}
                 <View style={styles.removeBadge}>
-                  <Text style={styles.removeBadgeText}>Scoate</Text>
+                  <Ionicons name="arrow-undo" size={12} color="#FFF" />
                 </View>
               </TouchableOpacity>
             );
@@ -73,13 +79,13 @@ export default function TrashModal({
 
         <View style={styles.modalFooter}>
           <TouchableOpacity
-            style={[styles.confirmDeleteBtn, trashIds.length === 0 && styles.disabledBtn]}
+            style={[styles.confirmDeleteIconBtn, trashIds.length === 0 && styles.disabledBtn]}
             disabled={trashIds.length === 0}
             onPress={onBatchDelete}
+            accessibilityLabel="Șterge definitiv elementele din coș"
           >
-            <Text style={styles.confirmDeleteText}>
-              Șterge definitiv ({trashIds.length})
-            </Text>
+            <Ionicons name="trash-outline" size={20} color="#FFF" />
+            <Text style={styles.confirmDeleteCountText}>{trashIds.length}</Text>
           </TouchableOpacity>
         </View>
       </SafeAreaView>
@@ -99,8 +105,14 @@ const styles = StyleSheet.create({
     borderBottomColor: '#232730',
   },
   modalTitle: { color: '#FFF', fontSize: 18, fontWeight: '700' },
-  closeBtn: { backgroundColor: '#272B33', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 8 },
-  closeBtnText: { color: '#E5E7EB', fontWeight: '600', fontSize: 13 },
+  closeIconBtn: {
+    width: 36,
+    height: 32,
+    backgroundColor: '#272B33',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 8,
+  },
   modalHint: { color: '#9CA3AF', fontSize: 12, paddingHorizontal: 16, paddingTop: 10 },
   gridContent: { padding: 16, gap: 8 },
   thumbItem: {
@@ -114,19 +126,25 @@ const styles = StyleSheet.create({
   },
   thumbImage: { width: '100%', height: '100%' },
   thumbFallback: { flex: 1, alignItems: 'center', justifyContent: 'center' },
-  thumbFallbackText: { color: '#9CA3AF', fontSize: 12 },
   removeBadge: {
     position: 'absolute',
     bottom: 4,
     right: 4,
     backgroundColor: 'rgba(17, 19, 23, 0.85)',
     paddingHorizontal: 6,
-    paddingVertical: 2,
+    paddingVertical: 4,
     borderRadius: 6,
   },
-  removeBadgeText: { color: '#FFF', fontSize: 10, fontWeight: '700' },
   modalFooter: { padding: 16, borderTopWidth: 1, borderTopColor: '#232730' },
-  confirmDeleteBtn: { backgroundColor: '#DC2626', paddingVertical: 14, borderRadius: 12, alignItems: 'center' },
-  confirmDeleteText: { color: '#FFF', fontWeight: '700', fontSize: 15 },
+  confirmDeleteIconBtn: {
+    flexDirection: 'row',
+    gap: 6,
+    backgroundColor: '#DC2626',
+    height: 48,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  confirmDeleteCountText: { color: '#FFF', fontWeight: '800', fontSize: 15 },
   disabledBtn: { opacity: 0.4 },
 });

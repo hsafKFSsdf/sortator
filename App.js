@@ -13,12 +13,11 @@ import * as MediaLibrary from 'expo-media-library';
 import { getAssetsAsync, deleteAssetsAsync } from 'expo-media-library/legacy';
 import { Image } from 'expo-image';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { Ionicons } from '@expo/vector-icons';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
 import {
   FETCH_PAGE_SIZE,
-  PREFETCH_AHEAD,
-  SAVE_EVERY_N,
   STORAGE_KEY,
 } from './src/constants/sortator';
 import {
@@ -37,7 +36,9 @@ import GridGalleryModal from './src/components/GridGalleryModal';
 
 const PHOTO_MEDIA_TYPE = MediaLibrary.MediaType?.photo || 'photo';
 const VIDEO_MEDIA_TYPE = MediaLibrary.MediaType?.video || 'video';
-const MAX_ACTIVE_PREFETCH = Math.min(Math.max(PREFETCH_AHEAD || 3, 2), 4);
+const MIN_MONTH_ITEMS = 15;
+const PREFETCH_DEBOUNCE_MS = 180;
+const BATCH_SAVE_THRESHOLD = 12;
 
 export default function App() {
   const [permission, requestPermission] = MediaLibrary.usePermissions();
@@ -77,6 +78,7 @@ export default function App() {
 
   const seenIdsRef = useRef(new Set());
   const pendingWritesRef = useRef(0);
+  const prefetchTimerRef = useRef(null);
   const latestStateRef = useRef({
     decisionsMap: {},
     themeMode: 'amoled',
@@ -188,7 +190,7 @@ export default function App() {
       latestStateRef.current = nextRef;
       pendingWritesRef.current += 1;
 
-      if (force || pendingWritesRef.current >= SAVE_EVERY_N) {
+      if (force || pendingWritesRef.current >= BATCH_SAVE_THRESHOLD) {
         flushStorage(nextRef);
       }
     },
@@ -507,6 +509,21 @@ export default function App() {
     }
   }, []);
 
+  const handleRefreshGallery = useCallback(async () => {
+    if (isFetchingRef.current) return;
+    notifyHaptic('light');
+    seenIdsRef.current = new Set();
+    photoCursorRef.current = null;
+    photoHasNextRef.current = true;
+    videoCursorRef.current = null;
+    videoHasNextRef.current = true;
+    setAllGalleryAssets([]);
+    setAssetMap({});
+    setTotalGalleryCount(0);
+    setIndex(0);
+    await fetchAllRemainingPhotos(true);
+  }, [fetchAllRemainingPhotos, notifyHaptic]);
+
   const initGallery = useCallback(
     async (resetStorage = false) => {
       setLoading(true);
@@ -584,6 +601,7 @@ export default function App() {
         setHistory([]);
         setSessionSortedCount(0);
         setAllGalleryAssets([]);
+        setAssetMap({});
         setTotalGalleryCount(0);
         setShuffledIds([]);
         setSelectedFilter(videoInit === 'only' ? 'VIDEOS' : 'ALL');
@@ -682,6 +700,16 @@ export default function App() {
       .map((key) => ({ key, count: counts[key] }));
   }, [browsableAssets]);
 
+  const smallMonthKeys = useMemo(() => {
+    const set = new Set();
+    monthsList.forEach((m) => {
+      if ((m?.count || 0) < MIN_MONTH_ITEMS) {
+        set.add(m.key);
+      }
+    });
+    return set;
+  }, [monthsList]);
+
   const exactAllCount = useMemo(() => {
     if (videoMode === 'include' && selectedFilter === 'ALL') {
       if (hideSorted) return browsableAssets.length;
@@ -717,6 +745,11 @@ export default function App() {
     }
     if (selectedFilter === 'LAST_24H') return last24hAssets;
     if (selectedFilter === 'SCREENSHOTS') return screenshotsAssets;
+    if (selectedFilter === 'SMALL_MONTHS') {
+      return browsableAssets.filter((item) =>
+        smallMonthKeys.has(formatMonthKey(item.creationTime))
+      );
+    }
     if (selectedFilter.startsWith('MONTH:')) {
       const monthKey = selectedFilter.replace('MONTH:', '');
       return browsableAssets.filter(
@@ -739,11 +772,11 @@ export default function App() {
     decisionsMap,
     last24hAssets,
     screenshotsAssets,
+    smallMonthKeys,
     selectedFilter,
     shuffledIds,
   ]);
 
-  // Menține indexul într-un interval valid dacă se modifică lungimea cozii
   useEffect(() => {
     if (queue.length === 0) {
       if (index !== 0) setIndex(0);
@@ -796,33 +829,52 @@ export default function App() {
   );
 
   const currentAsset = queue[index] || null;
-  const nextAsset = queue[index + 1] || null;
+  const queueLength = queue.length;
 
   useEffect(() => {
-    if (screen !== 'sort') return;
-
-    const nextUris = queue
-      .slice(index + 1, index + 1 + MAX_ACTIVE_PREFETCH)
-      .filter((item) => item?.mediaType !== VIDEO_MEDIA_TYPE)
-      .map((item) => item?.uri)
-      .filter(Boolean);
-
-    if (nextUris.length > 0) {
-      Image.prefetch(nextUris).catch(() => {});
+    if (prefetchTimerRef.current) {
+      clearTimeout(prefetchTimerRef.current);
+      prefetchTimerRef.current = null;
     }
 
-    const remainingInQueue = queue.length - index;
-    if (
-      permission?.granted &&
-      !loading &&
-      remainingInQueue <= 15 &&
-      hasNextPage
-    ) {
-      fetchAllRemainingPhotos(false);
-    }
+    if (screen !== 'sort' || queueLength === 0) return;
+
+    prefetchTimerRef.current = setTimeout(() => {
+      const urisToPrefetch = [
+        ...(index > 0 && queue[index - 1] ? [queue[index - 1]] : []),
+        ...(index + 1 < queueLength && queue[index + 1] ? [queue[index + 1]] : []),
+      ]
+        .filter((item) => item?.mediaType !== VIDEO_MEDIA_TYPE)
+        .map((item) => item?.uri)
+        .filter(Boolean);
+
+      if (urisToPrefetch.length > 0) {
+        Image.prefetch(urisToPrefetch, { cachePolicy: 'memory-disk' }).catch(
+          () => {}
+        );
+      }
+
+      const remainingInQueue = queueLength - index;
+      if (
+        permission?.granted &&
+        !loading &&
+        remainingInQueue <= 15 &&
+        hasNextPage
+      ) {
+        fetchAllRemainingPhotos(false);
+      }
+    }, PREFETCH_DEBOUNCE_MS);
+
+    return () => {
+      if (prefetchTimerRef.current) {
+        clearTimeout(prefetchTimerRef.current);
+        prefetchTimerRef.current = null;
+      }
+    };
   }, [
     screen,
     queue,
+    queueLength,
     index,
     permission?.granted,
     loading,
@@ -833,53 +885,47 @@ export default function App() {
   const advanceToNextPeriodOrFinish = useCallback(() => {
     if (selectedFilter.startsWith('MONTH:')) {
       const currentMonthKey = selectedFilter.replace('MONTH:', '');
-      const currentMonthIdx = monthsList.findIndex((m) => m.key === currentMonthKey);
+      const currentMonthIdx = monthsList.findIndex(
+        (m) => m.key === currentMonthKey
+      );
       if (currentMonthIdx >= 0 && currentMonthIdx + 1 < monthsList.length) {
         setSelectedFilter(`MONTH:${monthsList[currentMonthIdx + 1].key}`);
         setIndex(0);
         return;
       }
     }
-    setIndex((prev) => Math.min(prev + 1, Math.max(queue.length - 1, 0)));
-  }, [selectedFilter, monthsList, queue.length]);
+    setIndex((prev) => Math.min(prev + 1, Math.max(queueLength - 1, 0)));
+  }, [selectedFilter, monthsList, queueLength]);
 
-  // Navigare sigură înainte / înapoi indiferent de poziția din coadă
   const handleNavigateStep = useCallback(
     (delta) => {
-      if (queue.length === 0) return;
+      if (queueLength === 0) return;
 
       if (delta > 0) {
-        if (index + 1 < queue.length) {
-          setIndex(index + 1);
-          return;
-        }
-        if (selectedFilter.startsWith('MONTH:')) {
-          const currentMonthKey = selectedFilter.replace('MONTH:', '');
-          const currentMonthIdx = monthsList.findIndex(
-            (m) => m.key === currentMonthKey
-          );
-          if (currentMonthIdx >= 0 && currentMonthIdx + 1 < monthsList.length) {
-            setSelectedFilter(`MONTH:${monthsList[currentMonthIdx + 1].key}`);
-            setIndex(0);
+        setIndex((prev) => {
+          if (prev + 1 < queueLength) {
+            return prev + 1;
           }
-        }
+          if (selectedFilter.startsWith('MONTH:')) {
+            const currentMonthKey = selectedFilter.replace('MONTH:', '');
+            const currentMonthIdx = monthsList.findIndex(
+              (m) => m.key === currentMonthKey
+            );
+            if (currentMonthIdx >= 0 && currentMonthIdx + 1 < monthsList.length) {
+              setSelectedFilter(`MONTH:${monthsList[currentMonthIdx + 1].key}`);
+              return 0;
+            }
+          }
+          return prev;
+        });
         return;
       }
 
       if (delta < 0) {
-        if (index <= 0) return;
-        for (let i = index - 1; i >= 0; i -= 1) {
-          const candidate = queue[i];
-          if (candidate && decisionsMap[candidate.id] !== 'trash') {
-            setIndex(i);
-            return;
-          }
-        }
-        // Fallback: dacă toate elementele anterioare erau în coș, mergi totuși la index - 1
-        setIndex(Math.max(index - 1, 0));
+        setIndex((prev) => Math.max(prev - 1, 0));
       }
     },
-    [queue, index, selectedFilter, monthsList, decisionsMap]
+    [queueLength, selectedFilter, monthsList]
   );
 
   const handleToggleFavorite = useCallback(() => {
@@ -965,10 +1011,10 @@ export default function App() {
       ]);
 
       if (!removesFromFilteredQueue) {
-        if (index + 1 >= queue.length && selectedFilter.startsWith('MONTH:')) {
+        if (index + 1 >= queueLength && selectedFilter.startsWith('MONTH:')) {
           advanceToNextPeriodOrFinish();
-        } else if (index + 1 < queue.length) {
-          setIndex(index + 1);
+        } else if (index + 1 < queueLength) {
+          setIndex((prev) => Math.min(prev + 1, queueLength - 1));
         }
       }
 
@@ -991,7 +1037,7 @@ export default function App() {
       hideSorted,
       selectedFilter,
       index,
-      queue.length,
+      queueLength,
       advanceToNextPeriodOrFinish,
       schedulePersist,
       themeMode,
@@ -1042,10 +1088,10 @@ export default function App() {
   const handleJumpToIndexFromGrid = useCallback(
     (targetIdx) => {
       notifyHaptic('light');
-      setIndex(Math.min(Math.max(targetIdx, 0), Math.max(queue.length - 1, 0)));
+      setIndex(Math.min(Math.max(targetIdx, 0), Math.max(queueLength - 1, 0)));
       setGridModalVisible(false);
     },
-    [notifyHaptic, queue.length]
+    [notifyHaptic, queueLength]
   );
 
   const handleUndo = useCallback(() => {
@@ -1070,7 +1116,7 @@ export default function App() {
       if (idxInNextQueue >= 0) {
         targetIdx = idxInNextQueue;
       } else {
-        targetIdx = Math.min(targetIdx, Math.max(queue.length, 0));
+        targetIdx = Math.min(targetIdx, Math.max(queueLength, 0));
       }
     }
 
@@ -1098,6 +1144,7 @@ export default function App() {
     selectedFilter,
     hideSorted,
     queue,
+    queueLength,
     schedulePersist,
     themeMode,
     swipeActionEnabled,
@@ -1156,7 +1203,7 @@ export default function App() {
         const removedBeforeCurrent = queue
           .slice(0, index)
           .filter((item) => deletedSet.has(item.id)).length;
-        const remainingAfterDelete = Math.max(queue.length - deletedSet.size, 0);
+        const remainingAfterDelete = Math.max(queueLength - deletedSet.size, 0);
         const nextIndex =
           remainingAfterDelete === 0
             ? 0
@@ -1202,6 +1249,7 @@ export default function App() {
   }, [
     trashIds,
     queue,
+    queueLength,
     index,
     decisionsMap,
     themeMode,
@@ -1258,7 +1306,9 @@ export default function App() {
     if (selectedFilter === 'LAST_24H') return 'Ultimele 24h';
     if (selectedFilter === 'RANDOM') return 'Random';
     if (selectedFilter === 'SCREENSHOTS') return 'Capturi de ecran';
-    if (selectedFilter.startsWith('MONTH:')) return selectedFilter.replace('MONTH:', '');
+    if (selectedFilter === 'SMALL_MONTHS') return `Alte luni (<${MIN_MONTH_ITEMS})`;
+    if (selectedFilter.startsWith('MONTH:'))
+      return selectedFilter.replace('MONTH:', '');
     return videoMode === 'exclude' ? 'Doar poze' : 'Toate';
   }, [selectedFilter, videoMode]);
 
@@ -1297,8 +1347,12 @@ export default function App() {
           <Text style={[styles.subtitle, { color: rootSub }]}>
             Avem nevoie de acces la galerie ca să poți sorta rapid.
           </Text>
-          <TouchableOpacity style={styles.primaryBtn} onPress={requestPermission}>
-            <Text style={styles.primaryBtnText}>Permite accesul la galerie</Text>
+          <TouchableOpacity
+            style={styles.primaryIconBtn}
+            onPress={requestPermission}
+            accessibilityLabel="Permite accesul la galerie"
+          >
+            <Ionicons name="folder-open-outline" size={22} color="#FFF" />
           </TouchableOpacity>
         </SafeAreaView>
       </GestureHandlerRootView>
@@ -1309,8 +1363,7 @@ export default function App() {
     return (
       <GestureHandlerRootView style={[styles.root, { backgroundColor: rootBg }]}>
         <SafeAreaView style={[styles.center, { backgroundColor: rootBg }]}>
-          <ActivityIndicator size="large" />
-          <Text style={[styles.loadingHint, { color: rootSub }]}>Se încarcă galeria...</Text>
+          <ActivityIndicator size="large" color={rootText} />
         </SafeAreaView>
       </GestureHandlerRootView>
     );
@@ -1341,15 +1394,16 @@ export default function App() {
           onSelectFilter={startSortingFilter}
           onChangeVideoMode={handleChangeVideoMode}
           onLoadAllRemaining={() => fetchAllRemainingPhotos(true)}
+          onRefreshGallery={handleRefreshGallery}
         />
       ) : (
         <SortDeckScreen
           themeMode={themeMode}
           activeFilterLabel={activeFilterLabel}
+          queue={queue}
           currentAsset={currentAsset}
-          nextAsset={nextAsset}
           index={index}
-          totalInQueue={queue.length}
+          totalInQueue={queueLength}
           sessionSortedCount={sessionSortedCount}
           hasUndecidedAhead={hasUndecidedAhead}
           currentDecisionTag={currentDecisionTag}
@@ -1361,11 +1415,18 @@ export default function App() {
           loadingMore={loadingMore}
           onBackToMenu={() => setScreen('menu')}
           onOpenGrid={() => {
+            flushStorage();
             notifyHaptic('light');
             setGridModalVisible(true);
           }}
-          onOpenSettings={() => setSettingsModalVisible(true)}
-          onOpenTrash={() => setTrashModalVisible(true)}
+          onOpenSettings={() => {
+            flushStorage();
+            setSettingsModalVisible(true);
+          }}
+          onOpenTrash={() => {
+            flushStorage();
+            setTrashModalVisible(true);
+          }}
           onBatchDelete={handleBatchDelete}
           onJumpToNextUndecided={handleJumpToNextUndecided}
           onQuickToggleSwipeMode={handleQuickToggleSwipeMode}
@@ -1453,9 +1514,15 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     padding: 24,
   },
-  loadingHint: { fontSize: 13, marginTop: 10 },
   title: { fontSize: 26, fontWeight: '800', marginBottom: 8 },
   subtitle: { fontSize: 15, textAlign: 'center', marginBottom: 20 },
-  primaryBtn: { backgroundColor: '#5337AD', paddingHorizontal: 20, paddingVertical: 12, borderWidth: 1, borderColor: '#7C5DFA' },
-  primaryBtnText: { color: '#FFF', fontWeight: '700', fontSize: 14, letterSpacing: 0.5 },
+  primaryIconBtn: {
+    backgroundColor: '#5337AD',
+    width: 52,
+    height: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: '#7C5DFA',
+  },
 });

@@ -8,6 +8,7 @@ import {
   View,
 } from 'react-native';
 import { Image } from 'expo-image';
+import { Ionicons } from '@expo/vector-icons';
 import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
 import Animated, {
   runOnJS,
@@ -98,8 +99,12 @@ export default function FullscreenPhotoModal({ asset, onClose }) {
             <Text style={styles.fullscreenHint}>
               Fullscreen • Pinch pentru zoom • Atinge pentru a ieși
             </Text>
-            <TouchableOpacity style={styles.closeBtn} onPress={onClose}>
-              <Text style={styles.closeBtnText}>Închide</Text>
+            <TouchableOpacity
+              style={styles.closeIconBtn}
+              onPress={onClose}
+              accessibilityLabel="Închide"
+            >
+              <Ionicons name="close" size={18} color="#E5E7EB" />
             </TouchableOpacity>
           </View>
 
@@ -135,8 +140,14 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
   },
   fullscreenHint: { color: '#D1D5DB', fontSize: 12, fontWeight: '600' },
-  closeBtn: { backgroundColor: '#272B33', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 8 },
-  closeBtnText: { color: '#E5E7EB', fontWeight: '600', fontSize: 13 },
+  closeIconBtn: {
+    width: 36,
+    height: 32,
+    backgroundColor: '#272B33',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 8,
+  },
   fullscreenStage: { flex: 1, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
   fullscreenPhotoWrap: { width: SCREEN_WIDTH, height: SCREEN_HEIGHT * 0.78 },
   photo: { width: '100%', height: '100%' },

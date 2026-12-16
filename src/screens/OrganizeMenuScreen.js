@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import {
   ActivityIndicator,
   SafeAreaView,
@@ -9,6 +9,8 @@ import {
   View,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+
+const MIN_MONTH_ITEMS = 15;
 
 export default function OrganizeMenuScreen({
   themeMode = 'amoled',
@@ -27,6 +29,7 @@ export default function OrganizeMenuScreen({
   onOpenTrash,
   onSelectFilter,
   onLoadAllRemaining,
+  onRefreshGallery,
 }) {
   const isWhite = themeMode === 'white';
   const bg = isWhite ? '#FFFFFF' : '#000000';
@@ -42,7 +45,31 @@ export default function OrganizeMenuScreen({
       ? 'Doar video'
       : 'Inclus';
 
-  const renderRow = ({ key, icon, title, count, rowBg, textColor, badgeBg, onPress }) => (
+  const { majorMonths, mergedSmallCount } = useMemo(() => {
+    const major = [];
+    let smallSum = 0;
+
+    (monthsList || []).forEach((m) => {
+      if ((m?.count || 0) >= MIN_MONTH_ITEMS) {
+        major.push(m);
+      } else {
+        smallSum += m?.count || 0;
+      }
+    });
+
+    return { majorMonths: major, mergedSmallCount: smallSum };
+  }, [monthsList]);
+
+  const renderRow = ({
+    key,
+    title,
+    count,
+    rowBg,
+    textColor,
+    badgeBg,
+    iconName,
+    onPress,
+  }) => (
     <TouchableOpacity
       key={key}
       activeOpacity={0.8}
@@ -50,7 +77,9 @@ export default function OrganizeMenuScreen({
       onPress={onPress}
     >
       <View style={styles.rowLeft}>
-        <Ionicons name={icon} size={18} color={textColor} />
+        {iconName ? (
+          <Ionicons name={iconName} size={18} color={textColor} />
+        ) : null}
         <Text style={[styles.rowTitle, { color: textColor }]} numberOfLines={1}>
           {title}
         </Text>
@@ -68,21 +97,39 @@ export default function OrganizeMenuScreen({
           <Text style={[styles.screenTitle, { color: textMain }]} numberOfLines={1}>
             Organize
           </Text>
-          <Text style={[styles.summaryLine, { color: textSub }]} numberOfLines={1}>
-            {memoriesCount} amintiri · {workCount} muncă · Video: {videoLabel}
+          <Text style={[styles.summaryLine, { color: textSub }]} numberOfLines={2}>
+            Amintiri: {memoriesCount} · Muncă/Foi: {workCount} · În coș: {trashCount} · Video: {videoLabel}
           </Text>
         </View>
 
         <View style={styles.headerButtons}>
           <TouchableOpacity
-            style={[styles.iconHeaderBtn, { backgroundColor: surface, borderColor: border }]}
-            onPress={onOpenSettings}
+            style={[styles.headerIconBtn, { backgroundColor: surface, borderColor: border }]}
+            onPress={onRefreshGallery}
+            disabled={loadingMore}
+            accessibilityLabel="Reîncarcă galeria"
           >
-            <Ionicons name="settings-outline" size={17} color={textMain} />
+            {loadingMore ? (
+              <ActivityIndicator size="small" color={textMain} />
+            ) : (
+              <Ionicons name="refresh-outline" size={18} color={textMain} />
+            )}
           </TouchableOpacity>
 
-          <TouchableOpacity style={styles.trashBtn} onPress={onOpenTrash}>
-            <Ionicons name="trash-outline" size={15} color="#FFFFFF" />
+          <TouchableOpacity
+            style={[styles.headerIconBtn, { backgroundColor: surface, borderColor: border }]}
+            onPress={onOpenSettings}
+            accessibilityLabel="Setări"
+          >
+            <Ionicons name="settings-outline" size={18} color={textMain} />
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={styles.trashIconBtn}
+            onPress={onOpenTrash}
+            accessibilityLabel="Coș"
+          >
+            <Ionicons name="trash-outline" size={16} color="#FFFFFF" />
             <Text style={styles.trashBtnText}>{trashCount}</Text>
           </TouchableOpacity>
         </View>
@@ -95,23 +142,23 @@ export default function OrganizeMenuScreen({
         <View style={styles.groupStack}>
           {renderRow({
             key: 'MEMORIES',
-            icon: 'heart-outline',
             title: 'Amintiri',
             count: memoriesCount,
             rowBg: '#1D4ED8',
             textColor: '#FFFFFF',
             badgeBg: 'rgba(0, 0, 0, 0.24)',
+            iconName: 'bookmark-outline',
             onPress: () => onSelectFilter('MEMORIES'),
           })}
 
           {renderRow({
             key: 'WORK',
-            icon: 'briefcase-outline',
             title: 'Muncă / Foi',
             count: workCount,
             rowBg: '#B45309',
             textColor: '#FFFFFF',
             badgeBg: 'rgba(0, 0, 0, 0.24)',
+            iconName: 'briefcase-outline',
             onPress: () => onSelectFilter('WORK'),
           })}
         </View>
@@ -122,77 +169,90 @@ export default function OrganizeMenuScreen({
         <View style={styles.groupStack}>
           {renderRow({
             key: 'ALL',
-            icon: 'images-outline',
             title: videoMode === 'exclude' ? 'Doar poze' : 'Toate',
             count: exactAllCount,
             rowBg: '#F3F4F6',
             textColor: '#111827',
             badgeBg: 'rgba(17, 24, 39, 0.12)',
+            iconName: videoMode === 'exclude' ? 'image-outline' : 'albums-outline',
             onPress: () => onSelectFilter('ALL'),
           })}
 
           {renderRow({
             key: 'VIDEOS',
-            icon: 'videocam-outline',
             title: 'Doar videouri',
             count: videosCount,
             rowBg: '#92400E',
             textColor: '#FFFFFF',
             badgeBg: 'rgba(0, 0, 0, 0.26)',
+            iconName: 'videocam-outline',
             onPress: () => onSelectFilter('VIDEOS'),
           })}
 
           {renderRow({
             key: 'LAST_24H',
-            icon: 'time-outline',
             title: 'Ultimele 24h',
             count: last24hCount,
             rowBg: '#115E59',
             textColor: '#FFFFFF',
             badgeBg: 'rgba(0, 0, 0, 0.24)',
+            iconName: 'time-outline',
             onPress: () => onSelectFilter('LAST_24H'),
           })}
 
           {renderRow({
             key: 'RANDOM',
-            icon: 'shuffle-outline',
             title: 'Random',
             count: exactAllCount,
             rowBg: '#5B21B6',
             textColor: '#FFFFFF',
             badgeBg: 'rgba(0, 0, 0, 0.24)',
+            iconName: 'shuffle-outline',
             onPress: () => onSelectFilter('RANDOM'),
           })}
 
           {renderRow({
             key: 'SCREENSHOTS',
-            icon: 'phone-portrait-outline',
             title: 'Capturi de ecran',
             count: screenshotsCount,
             rowBg: '#E5E7EB',
             textColor: '#111827',
             badgeBg: 'rgba(17, 24, 39, 0.12)',
+            iconName: 'phone-portrait-outline',
             onPress: () => onSelectFilter('SCREENSHOTS'),
           })}
         </View>
 
-        {monthsList.length > 0 ? (
+        {(majorMonths.length > 0 || mergedSmallCount > 0) ? (
           <>
             <Text style={[styles.sectionLabel, { color: textSub }]}>PE LUNI</Text>
             <View style={styles.groupStack}>
-              {monthsList.map((m, idx) => {
+              {majorMonths.map((m, idx) => {
                 const colors = ['#BBF7D0', '#FECACA', '#FDE68A', '#BFDBFE'];
                 return renderRow({
                   key: `MONTH:${m.key}`,
-                  icon: 'calendar-outline',
                   title: m.key,
                   count: m.count,
                   rowBg: colors[idx % colors.length],
                   textColor: '#111827',
                   badgeBg: 'rgba(17, 24, 39, 0.12)',
+                  iconName: 'calendar-outline',
                   onPress: () => onSelectFilter(`MONTH:${m.key}`),
                 });
               })}
+
+              {mergedSmallCount > 0
+                ? renderRow({
+                    key: 'SMALL_MONTHS',
+                    title: 'Alte luni (<15)',
+                    count: mergedSmallCount,
+                    rowBg: '#CBD5E1',
+                    textColor: '#111827',
+                    badgeBg: 'rgba(17, 24, 39, 0.14)',
+                    iconName: 'folder-outline',
+                    onPress: () => onSelectFilter('SMALL_MONTHS'),
+                  })
+                : null}
             </View>
           </>
         ) : null}
@@ -202,13 +262,12 @@ export default function OrganizeMenuScreen({
             style={[styles.loadMoreBtn, { backgroundColor: surface, borderColor: border }]}
             onPress={onLoadAllRemaining}
             disabled={loadingMore}
+            accessibilityLabel="Încarcă restul elementelor"
           >
             {loadingMore ? (
-              <ActivityIndicator size="small" />
+              <ActivityIndicator size="small" color={textMain} />
             ) : (
-              <Text style={[styles.loadMoreText, { color: textMain }]}>
-                Încarcă restul elementelor din galerie
-              </Text>
+              <Ionicons name="cloud-download-outline" size={20} color={textMain} />
             )}
           </TouchableOpacity>
         ) : null}
@@ -222,7 +281,7 @@ const styles = StyleSheet.create({
   topHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    alignItems: 'center',
+    alignItems: 'flex-start',
     paddingHorizontal: 14,
     paddingTop: 10,
     paddingBottom: 6,
@@ -233,31 +292,31 @@ const styles = StyleSheet.create({
     flexShrink: 1,
   },
   screenTitle: { fontSize: 28, fontWeight: '800', letterSpacing: -0.3 },
-  summaryLine: { fontSize: 11, fontWeight: '600', marginTop: 2 },
+  summaryLine: { fontSize: 11, fontWeight: '600', marginTop: 3 },
   headerButtons: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
     flexShrink: 0,
   },
-  iconHeaderBtn: {
-    paddingHorizontal: 10,
-    paddingVertical: 8,
+  headerIconBtn: {
+    width: 38,
+    height: 34,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  trashBtn: {
+  trashIconBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
+    gap: 4,
     backgroundColor: '#DC2626',
-    paddingHorizontal: 11,
-    paddingVertical: 8,
+    paddingHorizontal: 10,
+    height: 34,
     borderWidth: 1,
     borderColor: '#EF4444',
   },
-  trashBtnText: { color: '#FFFFFF', fontSize: 13, fontWeight: '800' },
+  trashBtnText: { color: '#FFFFFF', fontSize: 12, fontWeight: '800' },
   scrollBody: { paddingHorizontal: 14, paddingBottom: 28 },
   sectionLabel: {
     fontSize: 11,
@@ -282,7 +341,7 @@ const styles = StyleSheet.create({
     gap: 10,
     flex: 1,
   },
-  rowTitle: { fontSize: 16, fontWeight: '800', flexShrink: 1 },
+  rowTitle: { fontSize: 16, fontWeight: '800', flex: 1 },
   countPill: {
     paddingHorizontal: 10,
     paddingVertical: 3,
@@ -297,5 +356,4 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     borderWidth: 1,
   },
-  loadMoreText: { fontSize: 12, fontWeight: '700' },
 });

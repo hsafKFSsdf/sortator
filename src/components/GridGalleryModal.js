@@ -9,6 +9,7 @@ import {
   View,
 } from 'react-native';
 import { Image } from 'expo-image';
+import { Ionicons } from '@expo/vector-icons';
 import { SCREEN_WIDTH } from '../constants/sortator';
 
 const NUM_COLUMNS = 3;
@@ -73,11 +74,11 @@ export default function GridGalleryModal({
           />
           {isTrashed ? (
             <View style={styles.trashPill}>
-              <Text style={styles.pillText}>COȘ</Text>
+              <Ionicons name="trash-outline" size={11} color="#FFFFFF" />
             </View>
           ) : isCurrent ? (
             <View style={styles.curPill}>
-              <Text style={styles.pillText}>ACTIV</Text>
+              <Ionicons name="radio-button-on" size={11} color="#FFFFFF" />
             </View>
           ) : null}
         </TouchableOpacity>
@@ -96,16 +97,23 @@ export default function GridGalleryModal({
 
           <View style={styles.headerActions}>
             <TouchableOpacity
-              style={[styles.actionChip, selectMode && styles.activeChip]}
+              style={[styles.actionIconChip, selectMode && styles.activeChip]}
               onPress={() => setSelectMode((v) => !v)}
+              accessibilityLabel={selectMode ? 'Selectare activă' : 'Selectează pentru coș'}
             >
-              <Text style={styles.chipText}>
-                {selectMode ? 'Selectare: ON' : 'Selectează Coș'}
-              </Text>
+              <Ionicons
+                name={selectMode ? 'checkbox' : 'checkbox-outline'}
+                size={18}
+                color="#FFFFFF"
+              />
             </TouchableOpacity>
 
-            <TouchableOpacity style={styles.closeBtn} onPress={onClose}>
-              <Text style={styles.closeText}>Închide</Text>
+            <TouchableOpacity
+              style={styles.closeIconBtn}
+              onPress={onClose}
+              accessibilityLabel="Închide"
+            >
+              <Ionicons name="close" size={18} color="#FFFFFF" />
             </TouchableOpacity>
           </View>
         </View>
@@ -126,10 +134,13 @@ export default function GridGalleryModal({
 
         {trashIds.length > 0 ? (
           <View style={styles.footer}>
-            <TouchableOpacity style={styles.deleteAllBtn} onPress={onBatchDelete}>
-              <Text style={styles.deleteAllText}>
-                Șterge definitiv ({trashIds.length})
-              </Text>
+            <TouchableOpacity
+              style={styles.deleteAllIconBtn}
+              onPress={onBatchDelete}
+              accessibilityLabel="Șterge definitiv elementele din coș"
+            >
+              <Ionicons name="trash-outline" size={20} color="#FFFFFF" />
+              <Text style={styles.deleteAllCountText}>{trashIds.length}</Text>
             </TouchableOpacity>
           </View>
         ) : null}
@@ -152,23 +163,25 @@ const styles = StyleSheet.create({
   },
   title: { color: '#FFFFFF', fontSize: 15, fontWeight: '800', flex: 1 },
   headerActions: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  actionChip: {
+  actionIconChip: {
+    width: 36,
+    height: 32,
     backgroundColor: '#141414',
     borderWidth: 1,
     borderColor: '#333333',
-    paddingHorizontal: 10,
-    paddingVertical: 6,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   activeChip: { backgroundColor: '#5337AD', borderColor: '#7C5DFA' },
-  chipText: { color: '#FFFFFF', fontSize: 11, fontWeight: '700' },
-  closeBtn: {
+  closeIconBtn: {
+    width: 36,
+    height: 32,
     backgroundColor: '#141414',
     borderWidth: 1,
     borderColor: '#333333',
-    paddingHorizontal: 10,
-    paddingVertical: 6,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  closeText: { color: '#FFFFFF', fontSize: 12, fontWeight: '700' },
   listContent: { padding: GAP, paddingBottom: 24 },
   row: { gap: GAP, marginBottom: GAP },
   cell: {
@@ -186,7 +199,7 @@ const styles = StyleSheet.create({
     right: 4,
     backgroundColor: 'rgba(153, 27, 27, 0.92)',
     paddingHorizontal: 5,
-    paddingVertical: 2,
+    paddingVertical: 3,
   },
   curPill: {
     position: 'absolute',
@@ -194,21 +207,23 @@ const styles = StyleSheet.create({
     left: 4,
     backgroundColor: 'rgba(83, 55, 173, 0.92)',
     paddingHorizontal: 5,
-    paddingVertical: 2,
+    paddingVertical: 3,
   },
-  pillText: { color: '#FFFFFF', fontSize: 9, fontWeight: '800' },
   footer: {
     padding: 12,
     borderTopWidth: 1,
     borderTopColor: '#262626',
     backgroundColor: '#000000',
   },
-  deleteAllBtn: {
+  deleteAllIconBtn: {
+    flexDirection: 'row',
+    gap: 6,
     backgroundColor: '#991B1B',
     borderWidth: 1,
     borderColor: '#EF4444',
-    paddingVertical: 13,
+    height: 46,
     alignItems: 'center',
+    justifyContent: 'center',
   },
-  deleteAllText: { color: '#FFFFFF', fontSize: 13, fontWeight: '800' },
+  deleteAllCountText: { color: '#FFFFFF', fontSize: 13, fontWeight: '800' },
 });

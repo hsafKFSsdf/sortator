@@ -15,6 +15,7 @@ import {
   View,
 } from 'react-native';
 import Constants from 'expo-constants';
+import { Ionicons } from '@expo/vector-icons';
 
 const isExpoGo =
   Constants.appOwnership === 'expo' ||
@@ -153,10 +154,11 @@ export default function SettingsModal({
         <View style={[styles.header, { borderBottomColor: border }]}>
           <Text style={[styles.title, { color: textMain }]}>Setări</Text>
           <TouchableOpacity
-            style={[styles.closeBtn, { backgroundColor: surface, borderColor: border }]}
+            style={[styles.closeIconBtn, { backgroundColor: surface, borderColor: border }]}
             onPress={onClose}
+            accessibilityLabel="Închide"
           >
-            <Text style={[styles.closeText, { color: textMain }]}>Închide</Text>
+            <Ionicons name="close" size={18} color={textMain} />
           </TouchableOpacity>
         </View>
 
@@ -293,71 +295,68 @@ export default function SettingsModal({
             <View style={styles.videoModesRow}>
               <TouchableOpacity
                 style={[
-                  styles.modeBtn,
+                  styles.modeIconBtn,
                   { borderColor: border },
                   videoMode === 'include' && styles.modeBtnActive,
                 ]}
                 onPress={() => onChangeVideoMode?.('include')}
+                accessibilityLabel="Include videouri"
               >
-                <Text
-                  style={[
-                    styles.modeBtnText,
-                    { color: videoMode === 'include' ? '#FFFFFF' : textMain },
-                  ]}
-                >
-                  Include
-                </Text>
+                <Ionicons
+                  name="film-outline"
+                  size={18}
+                  color={videoMode === 'include' ? '#FFFFFF' : textMain}
+                />
               </TouchableOpacity>
 
               <TouchableOpacity
                 style={[
-                  styles.modeBtn,
+                  styles.modeIconBtn,
                   { borderColor: border },
                   videoMode === 'exclude' && styles.modeBtnActive,
                 ]}
                 onPress={() => onChangeVideoMode?.('exclude')}
+                accessibilityLabel="Exclude videouri"
               >
-                <Text
-                  style={[
-                    styles.modeBtnText,
-                    { color: videoMode === 'exclude' ? '#FFFFFF' : textMain },
-                  ]}
-                >
-                  Exclude
-                </Text>
+                <Ionicons
+                  name="eye-off-outline"
+                  size={18}
+                  color={videoMode === 'exclude' ? '#FFFFFF' : textMain}
+                />
               </TouchableOpacity>
 
               <TouchableOpacity
                 style={[
-                  styles.modeBtn,
+                  styles.modeIconBtn,
                   { borderColor: border },
                   videoMode === 'only' && styles.modeBtnActive,
                 ]}
                 onPress={() => onChangeVideoMode?.('only')}
+                accessibilityLabel="Doar videouri"
               >
-                <Text
-                  style={[
-                    styles.modeBtnText,
-                    { color: videoMode === 'only' ? '#FFFFFF' : textMain },
-                  ]}
-                >
-                  Doar video
-                </Text>
+                <Ionicons
+                  name="videocam-outline"
+                  size={18}
+                  color={videoMode === 'only' ? '#FFFFFF' : textMain}
+                />
               </TouchableOpacity>
             </View>
           </View>
 
           <TouchableOpacity
-            style={[styles.backupBtn, { backgroundColor: surface, borderColor: '#7C5DFA' }]}
+            style={[styles.backupIconBtn, { backgroundColor: surface, borderColor: '#7C5DFA' }]}
             onPress={handleOpenBackup}
+            accessibilityLabel="Backup și restore progres JSON"
           >
-            <Text style={[styles.backupBtnText, { color: textMain }]}>
-              Backup & Restore progres (JSON)
-            </Text>
+            <Ionicons name="cloud-upload-outline" size={20} color={textMain} />
           </TouchableOpacity>
 
-          <TouchableOpacity style={styles.resetBtn} onPress={onResetPress}>
-            <Text style={styles.resetText}>Resetează progresul salvat</Text>
+          <TouchableOpacity
+            style={styles.resetIconBtn}
+            onPress={onResetPress}
+            accessibilityLabel="Resetează progresul salvat"
+          >
+            <Ionicons name="trash-bin-outline" size={20} color="#FFF" />
           </TouchableOpacity>
         </ScrollView>
 
@@ -370,10 +369,11 @@ export default function SettingsModal({
             <View style={[styles.header, { borderBottomColor: border }]}>
               <Text style={[styles.title, { color: textMain }]}>Backup JSON</Text>
               <TouchableOpacity
-                style={[styles.closeBtn, { backgroundColor: surface, borderColor: border }]}
+                style={[styles.closeIconBtn, { backgroundColor: surface, borderColor: border }]}
                 onPress={() => setBackupVisible(false)}
+                accessibilityLabel="Închide"
               >
-                <Text style={[styles.closeText, { color: textMain }]}>Închide</Text>
+                <Ionicons name="close" size={18} color={textMain} />
               </TouchableOpacity>
             </View>
 
@@ -396,24 +396,27 @@ export default function SettingsModal({
 
               <View style={styles.videoModesRow}>
                 <TouchableOpacity
-                  style={[styles.modeBtn, { backgroundColor: surface, borderColor: border }]}
+                  style={[styles.modeIconBtn, { backgroundColor: surface, borderColor: border }]}
                   onPress={handleCopyBackup}
+                  accessibilityLabel="Copiază JSON"
                 >
-                  <Text style={[styles.modeBtnText, { color: textMain }]}>Copiază</Text>
+                  <Ionicons name="copy-outline" size={18} color={textMain} />
                 </TouchableOpacity>
 
                 <TouchableOpacity
-                  style={[styles.modeBtn, { backgroundColor: surface, borderColor: border }]}
+                  style={[styles.modeIconBtn, { backgroundColor: surface, borderColor: border }]}
                   onPress={handleShareBackup}
+                  accessibilityLabel="Partajează JSON"
                 >
-                  <Text style={[styles.modeBtnText, { color: textMain }]}>Share</Text>
+                  <Ionicons name="share-outline" size={18} color={textMain} />
                 </TouchableOpacity>
 
                 <TouchableOpacity
-                  style={[styles.modeBtn, styles.modeBtnActive]}
+                  style={[styles.modeIconBtn, styles.modeBtnActive]}
                   onPress={handleApplyImport}
+                  accessibilityLabel="Importă JSON"
                 >
-                  <Text style={[styles.modeBtnText, { color: '#FFFFFF' }]}>Importă</Text>
+                  <Ionicons name="download-outline" size={18} color="#FFFFFF" />
                 </TouchableOpacity>
               </View>
             </View>
@@ -435,8 +438,13 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
   },
   title: { fontSize: 18, fontWeight: '800', letterSpacing: 0.5 },
-  closeBtn: { paddingHorizontal: 12, paddingVertical: 6, borderWidth: 1 },
-  closeText: { fontSize: 13, fontWeight: '700' },
+  closeIconBtn: {
+    width: 36,
+    height: 34,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   body: { padding: 16, paddingBottom: 32, gap: 12 },
   row: {
     flexDirection: 'row',
@@ -484,40 +492,33 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: 8,
   },
-  modeBtn: {
+  modeIconBtn: {
     flex: 1,
-    paddingVertical: 10,
+    height: 42,
     alignItems: 'center',
+    justifyContent: 'center',
     borderWidth: 1,
   },
   modeBtnActive: {
     backgroundColor: '#5337AD',
     borderColor: '#7C5DFA',
   },
-  modeBtnText: {
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  backupBtn: {
+  backupIconBtn: {
     marginTop: 4,
     borderWidth: 1.5,
-    paddingVertical: 13,
+    height: 46,
     alignItems: 'center',
+    justifyContent: 'center',
   },
-  backupBtnText: {
-    fontSize: 13,
-    fontWeight: '800',
-    letterSpacing: 0.4,
-  },
-  resetBtn: {
+  resetIconBtn: {
     marginTop: 6,
     backgroundColor: '#991B1B',
     borderWidth: 1,
     borderColor: '#DC2626',
-    paddingVertical: 14,
+    height: 46,
     alignItems: 'center',
+    justifyContent: 'center',
   },
-  resetText: { color: '#FFF', fontSize: 14, fontWeight: '800', letterSpacing: 0.5 },
   backupBody: {
     flex: 1,
     padding: 16,
