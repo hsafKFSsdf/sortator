@@ -39,7 +39,7 @@ const ICON_OPTIONS = [
 
 export default function SettingsModal({
   visible,
-  themeMode,
+  themeMode = 'amoled',
   hideSorted,
   swipeActionEnabled,
   videoMode = 'include',

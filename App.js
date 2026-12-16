@@ -76,7 +76,6 @@ export default function App() {
   const videoHasNextRef = useRef(true);
 
   const seenIdsRef = useRef(new Set());
-  const checkedNativeFavIdsRef = useRef(new Set());
   const pendingWritesRef = useRef(0);
   const latestStateRef = useRef({
     decisionsMap: {},
@@ -129,7 +128,7 @@ export default function App() {
         fav,
         memories,
         work,
-        themeMode: theme,
+        themeMode: theme === 'white' ? 'white' : 'amoled',
         hideSorted: hide,
         swipeActionEnabled: swipe,
         videoMode: vidMode,
@@ -178,7 +177,7 @@ export default function App() {
     ) => {
       const nextRef = {
         decisionsMap: nextMap,
-        themeMode: nextTheme,
+        themeMode: nextTheme === 'white' ? 'white' : 'amoled',
         hideSorted: nextHide,
         swipeActionEnabled: nextSwipe,
         videoMode: nextVideoMode,
@@ -198,7 +197,8 @@ export default function App() {
 
   const persistCurrentPrefs = useCallback(
     (overrides = {}) => {
-      const nextTheme = overrides.themeMode ?? themeMode;
+      const nextTheme =
+        (overrides.themeMode ?? themeMode) === 'white' ? 'white' : 'amoled';
       const nextHide = overrides.hideSorted ?? hideSorted;
       const nextSwipe = overrides.swipeActionEnabled ?? swipeActionEnabled;
       const nextVideo = overrides.videoMode ?? videoMode;
@@ -365,8 +365,9 @@ export default function App() {
   }, [decisionsMap]);
 
   const handleToggleThemeMode = async (nextTheme) => {
-    setThemeMode(nextTheme);
-    persistCurrentPrefs({ themeMode: nextTheme });
+    const normalized = nextTheme === 'white' ? 'white' : 'amoled';
+    setThemeMode(normalized);
+    persistCurrentPrefs({ themeMode: normalized });
   };
 
   const handleToggleHideSorted = async (value) => {
@@ -566,7 +567,6 @@ export default function App() {
           newestFirst: newestInit,
         };
         seenIdsRef.current = new Set();
-        checkedNativeFavIdsRef.current = new Set();
         photoCursorRef.current = null;
         photoHasNextRef.current = true;
         videoCursorRef.current = null;
@@ -743,6 +743,17 @@ export default function App() {
     shuffledIds,
   ]);
 
+  // Menține indexul într-un interval valid dacă se modifică lungimea cozii
+  useEffect(() => {
+    if (queue.length === 0) {
+      if (index !== 0) setIndex(0);
+      return;
+    }
+    if (index > queue.length - 1) {
+      setIndex(queue.length - 1);
+    }
+  }, [queue.length, index]);
+
   const hasUndecidedAhead = useMemo(() => {
     for (let i = index + 1; i < queue.length; i += 1) {
       if (!decisionsMap[queue[i].id]) return true;
@@ -786,63 +797,6 @@ export default function App() {
 
   const currentAsset = queue[index] || null;
   const nextAsset = queue[index + 1] || null;
-  const thirdAsset = queue[index + 2] || null;
-
-  useEffect(() => {
-    if (!permission?.granted || screen !== 'sort') return;
-
-    const candidates = [currentAsset, nextAsset, thirdAsset]
-      .filter(Boolean)
-      .filter((asset) => !checkedNativeFavIdsRef.current.has(asset.id));
-
-    if (candidates.length === 0) return;
-
-    candidates.forEach((asset) => checkedNativeFavIdsRef.current.add(asset.id));
-
-    let cancelled = false;
-    Promise.all(
-      candidates.map(async (asset) => {
-        try {
-          const info = await MediaLibrary.getAssetInfoAsync(asset.id);
-          return { id: asset.id, isFavorite: Boolean(info?.isFavorite) };
-        } catch {
-          return { id: asset.id, isFavorite: false };
-        }
-      })
-    ).then((results) => {
-      if (cancelled) return;
-      const nativeFavs = results.filter((r) => r.isFavorite);
-      if (nativeFavs.length === 0) return;
-
-      setDecisionsMap((prev) => {
-        let changed = false;
-        const next = { ...prev };
-        nativeFavs.forEach(({ id }) => {
-          if (next[id] !== 'fav') {
-            next[id] = 'fav';
-            changed = true;
-          }
-        });
-        if (!changed) return prev;
-        schedulePersist(
-          next,
-          latestStateRef.current.themeMode,
-          latestStateRef.current.hideSorted,
-          latestStateRef.current.swipeActionEnabled,
-          latestStateRef.current.videoMode,
-          latestStateRef.current.hapticsEnabled,
-          latestStateRef.current.confirmDeleteEnabled,
-          latestStateRef.current.newestFirst,
-          false
-        );
-        return next;
-      });
-    });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [permission?.granted, screen, currentAsset, nextAsset, thirdAsset, schedulePersist]);
 
   useEffect(() => {
     if (screen !== 'sort') return;
@@ -886,17 +840,24 @@ export default function App() {
         return;
       }
     }
-    setIndex((prev) => prev + 1);
-  }, [selectedFilter, monthsList]);
+    setIndex((prev) => Math.min(prev + 1, Math.max(queue.length - 1, 0)));
+  }, [selectedFilter, monthsList, queue.length]);
 
+  // Navigare sigură înainte / înapoi indiferent de poziția din coadă
   const handleNavigateStep = useCallback(
     (delta) => {
       if (queue.length === 0) return;
 
-      if (delta > 0 && index + 1 >= queue.length) {
+      if (delta > 0) {
+        if (index + 1 < queue.length) {
+          setIndex(index + 1);
+          return;
+        }
         if (selectedFilter.startsWith('MONTH:')) {
           const currentMonthKey = selectedFilter.replace('MONTH:', '');
-          const currentMonthIdx = monthsList.findIndex((m) => m.key === currentMonthKey);
+          const currentMonthIdx = monthsList.findIndex(
+            (m) => m.key === currentMonthKey
+          );
           if (currentMonthIdx >= 0 && currentMonthIdx + 1 < monthsList.length) {
             setSelectedFilter(`MONTH:${monthsList[currentMonthIdx + 1].key}`);
             setIndex(0);
@@ -906,6 +867,7 @@ export default function App() {
       }
 
       if (delta < 0) {
+        if (index <= 0) return;
         for (let i = index - 1; i >= 0; i -= 1) {
           const candidate = queue[i];
           if (candidate && decisionsMap[candidate.id] !== 'trash') {
@@ -913,10 +875,9 @@ export default function App() {
             return;
           }
         }
-        return;
+        // Fallback: dacă toate elementele anterioare erau în coș, mergi totuși la index - 1
+        setIndex(Math.max(index - 1, 0));
       }
-
-      setIndex((prev) => Math.min(Math.max(prev + delta, 0), queue.length - 1));
     },
     [queue, index, selectedFilter, monthsList, decisionsMap]
   );
@@ -1006,8 +967,8 @@ export default function App() {
       if (!removesFromFilteredQueue) {
         if (index + 1 >= queue.length && selectedFilter.startsWith('MONTH:')) {
           advanceToNextPeriodOrFinish();
-        } else {
-          setIndex((prev) => prev + 1);
+        } else if (index + 1 < queue.length) {
+          setIndex(index + 1);
         }
       }
 
@@ -1081,37 +1042,45 @@ export default function App() {
   const handleJumpToIndexFromGrid = useCallback(
     (targetIdx) => {
       notifyHaptic('light');
-      setIndex(targetIdx);
+      setIndex(Math.min(Math.max(targetIdx, 0), Math.max(queue.length - 1, 0)));
       setGridModalVisible(false);
     },
-    [notifyHaptic]
+    [notifyHaptic, queue.length]
   );
 
   const handleUndo = useCallback(() => {
     const last = history[history.length - 1];
     if (!last) return;
 
-    if (last.asset?.id && decisionsMap[last.asset.id] === 'trash') {
-      return;
-    }
-
     notifyHaptic('light');
     const id = last.asset.id;
     const nextMap = { ...decisionsMap };
-    if (last.prevDecision) {
+
+    if (last.prevDecision && last.prevDecision !== 'trash') {
       nextMap[id] = last.prevDecision;
     } else {
       delete nextMap[id];
     }
 
-    setDecisionsMap(nextMap);
-    setHistory((prev) => prev.slice(0, -1));
+    const nextFilter = last.filterKey || selectedFilter;
+    let targetIdx = typeof last.prevIndex === 'number' ? last.prevIndex : 0;
 
-    if (last.filterKey && last.filterKey !== selectedFilter) {
-      setSelectedFilter(last.filterKey);
+    if (hideSorted && nextFilter !== 'MEMORIES' && nextFilter !== 'WORK') {
+      const idxInNextQueue = queue.findIndex((item) => item.id === id);
+      if (idxInNextQueue >= 0) {
+        targetIdx = idxInNextQueue;
+      } else {
+        targetIdx = Math.min(targetIdx, Math.max(queue.length, 0));
+      }
     }
 
-    setIndex(last.prevIndex);
+    setDecisionsMap(nextMap);
+    setHistory((prev) => prev.slice(0, -1));
+    if (nextFilter !== selectedFilter) {
+      setSelectedFilter(nextFilter);
+    }
+    setIndex(Math.max(targetIdx, 0));
+
     schedulePersist(
       nextMap,
       themeMode,
@@ -1127,9 +1096,10 @@ export default function App() {
     history,
     decisionsMap,
     selectedFilter,
+    hideSorted,
+    queue,
     schedulePersist,
     themeMode,
-    hideSorted,
     swipeActionEnabled,
     videoMode,
     hapticsEnabled,
@@ -1183,18 +1153,35 @@ export default function App() {
       const deleted = await deleteAssetsAsync(trashIds);
       if (deleted) {
         const deletedSet = new Set(trashIds);
-        setAllGalleryAssets((prev) => prev.filter((item) => !deletedSet.has(item.id)));
+        const removedBeforeCurrent = queue
+          .slice(0, index)
+          .filter((item) => deletedSet.has(item.id)).length;
+        const remainingAfterDelete = Math.max(queue.length - deletedSet.size, 0);
+        const nextIndex =
+          remainingAfterDelete === 0
+            ? 0
+            : Math.min(
+                Math.max(index - removedBeforeCurrent, 0),
+                remainingAfterDelete - 1
+              );
+
+        setAllGalleryAssets((prev) =>
+          prev.filter((item) => !deletedSet.has(item.id))
+        );
         setTotalGalleryCount((prev) => Math.max(prev - deletedSet.size, 0));
 
         const nextMap = { ...decisionsMap };
         trashIds.forEach((id) => {
           delete nextMap[id];
         });
+        setHistory((prev) =>
+          prev.filter((entry) => !deletedSet.has(entry.asset?.id))
+        );
 
         setDecisionsMap(nextMap);
         setTrashModalVisible(false);
         setGridModalVisible(false);
-        setIndex(0);
+        setIndex(nextIndex);
 
         await schedulePersist(
           nextMap,
@@ -1214,6 +1201,8 @@ export default function App() {
     }
   }, [
     trashIds,
+    queue,
+    index,
     decisionsMap,
     themeMode,
     hideSorted,
@@ -1334,7 +1323,6 @@ export default function App() {
           themeMode={themeMode}
           hideSorted={hideSorted}
           videoMode={videoMode}
-          newestFirst={newestFirst}
           videosCount={videosCount}
           keptCount={keptIds.length}
           favCount={favIds.length}
@@ -1352,7 +1340,6 @@ export default function App() {
           onOpenTrash={() => setTrashModalVisible(true)}
           onSelectFilter={startSortingFilter}
           onChangeVideoMode={handleChangeVideoMode}
-          onToggleNewestFirst={handleToggleNewestFirst}
           onLoadAllRemaining={() => fetchAllRemainingPhotos(true)}
         />
       ) : (

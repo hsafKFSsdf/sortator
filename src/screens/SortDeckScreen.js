@@ -36,7 +36,7 @@ import {
 } from '../constants/sortator';
 import { triggerHaptic } from '../utils/haptics';
 
-const EDGE_ZONE_RATIO = 0.22;
+const EDGE_ZONE_RATIO = 0.28;
 const MAX_PINCH_SCALE = 2.5;
 const MAX_PAN_OFFSET = 260;
 const BATCH_DELETE_MILESTONE = 25;
@@ -69,37 +69,11 @@ function formatAssetMeta(asset) {
   return parts.join(' · ');
 }
 
-function getActionFeedbackMeta(decision, isFavToggle = false) {
-  if (isFavToggle) {
-    return {
-      label: '★ MARCAT FAVORIT',
-      bgColor: 'rgba(29, 78, 216, 0.92)',
-      borderColor: '#93C5FD',
-      edgeColor: '#3B82F6',
-    };
-  }
-  if (decision === 'trash') {
-    return {
-      label: '✕ PUS ÎN COȘ (ȘTERGE)',
-      bgColor: 'rgba(153, 27, 27, 0.94)',
-      borderColor: '#FCA5A5',
-      edgeColor: '#EF4444',
-    };
-  }
-  if (decision === 'work') {
-    return {
-      label: '▣ SALVAT LA MUNCĂ',
-      bgColor: 'rgba(180, 83, 9, 0.94)',
-      borderColor: '#FCD34D',
-      edgeColor: '#F59E0B',
-    };
-  }
-  return {
-    label: '✓ PĂSTRAT LA AMINTIRI',
-    bgColor: 'rgba(22, 101, 52, 0.94)',
-    borderColor: '#86EFAC',
-    edgeColor: '#22C55E',
-  };
+function getEdgeColorForAction(decision, isFavToggle = false) {
+  if (isFavToggle) return '#3B82F6';
+  if (decision === 'trash') return '#EF4444';
+  if (decision === 'work') return '#F59E0B';
+  return '#22C55E';
 }
 
 export default function SortDeckScreen({
@@ -135,13 +109,14 @@ export default function SortDeckScreen({
   const bg = isWhite ? '#FFFFFF' : '#000000';
   const panelBg = isWhite ? '#F3F4F6' : '#0A0A0A';
   const borderCol = isWhite ? '#D1D5DB' : '#262626';
+  const frameBorderCol = isWhite ? '#CBD5E1' : '#2A2A2A';
   const textMain = isWhite ? '#000000' : '#FFFFFF';
   const textSub = isWhite ? '#4B5563' : '#A3A3A3';
 
   const [inspectVisible, setInspectVisible] = useState(false);
   const [sharing, setSharing] = useState(false);
-  const [playableVideoUri, setPlayableVideoUri] = useState(null);
-  const [actionToast, setActionToast] = useState(null);
+  const [edgeFlashColor, setEdgeFlashColor] = useState('#22C55E');
+  const [deckSize, setDeckSize] = useState({ width: SCREEN_WIDTH, height: 0 });
 
   const translateX = useSharedValue(0);
   const translateY = useSharedValue(0);
@@ -152,18 +127,63 @@ export default function SortDeckScreen({
   const savedPinchX = useSharedValue(0);
   const savedPinchY = useSharedValue(0);
   const deckWidth = useSharedValue(SCREEN_WIDTH);
-  const toastOpacity = useSharedValue(0);
-  const toastTranslateY = useSharedValue(-10);
   const edgeFlashOpacity = useSharedValue(0);
 
   const hapticArmedRef = useRef(false);
   const isSwipingRef = useRef(false);
   const lastTapTimeRef = useRef(0);
-  const toastTimeoutRef = useRef(null);
 
   const isVideo = currentAsset?.mediaType === 'video';
   const reachedDeleteMilestone = trashCount >= BATCH_DELETE_MILESTONE;
   const canSkipForward = index + 1 < totalInQueue;
+
+  const activeVideoSource = useMemo(
+    () => (isVideo && currentAsset?.uri ? currentAsset.uri : null),
+    [isVideo, currentAsset?.uri]
+  );
+
+  const videoPlayer = useVideoPlayer(activeVideoSource, (player) => {
+    player.loop = true;
+    player.muted = true;
+  });
+
+  useEffect(() => {
+    try {
+      if (!activeVideoSource) {
+        videoPlayer.pause();
+        return;
+      }
+      videoPlayer.muted = true;
+      videoPlayer.loop = true;
+      videoPlayer.pause();
+    } catch {
+      // Ignorăm
+    }
+  }, [activeVideoSource, videoPlayer]);
+
+  const fittedFrameStyle = useMemo(() => {
+    const boxW = deckSize.width;
+    const boxH = deckSize.height;
+    const assetW = currentAsset?.width;
+    const assetH = currentAsset?.height;
+
+    if (!boxW || !boxH || !assetW || !assetH) {
+      return { width: '100%', height: '100%' };
+    }
+
+    const boxRatio = boxW / boxH;
+    const assetRatio = assetW / assetH;
+
+    if (assetRatio > boxRatio) {
+      const w = boxW;
+      const h = w / assetRatio;
+      return { width: w, height: h };
+    } else {
+      const h = boxH;
+      const w = h * assetRatio;
+      return { width: w, height: h };
+    }
+  }, [deckSize.width, deckSize.height, currentAsset?.width, currentAsset?.height]);
 
   const emitHaptic = useCallback(
     (type = 'light') => {
@@ -173,30 +193,9 @@ export default function SortDeckScreen({
     [hapticsEnabled]
   );
 
-  const videoPlayer = useVideoPlayer(null, (player) => {
-    player.loop = true;
-    player.muted = true;
-  });
-
-  useEffect(() => {
-    return () => {
-      if (toastTimeoutRef.current) {
-        clearTimeout(toastTimeoutRef.current);
-      }
-      try {
-        videoPlayer.pause();
-        videoPlayer.muted = true;
-        videoPlayer.replace(null);
-      } catch {
-        // Ignorăm
-      }
-    };
-  }, [videoPlayer]);
-
   const showActionConfirmation = useCallback(
     (decision, isFavToggle = false) => {
-      const meta = getActionFeedbackMeta(decision, isFavToggle);
-      setActionToast(meta);
+      setEdgeFlashColor(getEdgeColorForAction(decision, isFavToggle));
 
       if (decision === 'trash') {
         emitHaptic('medium');
@@ -204,95 +203,13 @@ export default function SortDeckScreen({
         emitHaptic('light');
       }
 
-      toastOpacity.value = withSequence(
-        withTiming(1, { duration: 70 }),
-        withTiming(1, { duration: 420 }),
-        withTiming(0, { duration: 180 })
-      );
-      toastTranslateY.value = withSequence(
-        withTiming(0, { duration: 90 }),
-        withTiming(0, { duration: 420 }),
-        withTiming(-8, { duration: 180 })
-      );
-
       edgeFlashOpacity.value = withSequence(
-        withTiming(0.45, { duration: 80 }),
-        withTiming(0, { duration: 260 })
+        withTiming(0.55, { duration: 80 }),
+        withTiming(0, { duration: 240 })
       );
-
-      if (toastTimeoutRef.current) {
-        clearTimeout(toastTimeoutRef.current);
-      }
-      toastTimeoutRef.current = setTimeout(() => {
-        setActionToast(null);
-      }, 720);
     },
-    [emitHaptic, toastOpacity, toastTranslateY, edgeFlashOpacity]
+    [emitHaptic, edgeFlashOpacity]
   );
-
-  useEffect(() => {
-    let cancelled = false;
-
-    if (!currentAsset || currentAsset.mediaType !== 'video') {
-      setPlayableVideoUri(null);
-      try {
-        videoPlayer.pause();
-        videoPlayer.muted = true;
-        videoPlayer.replace(null);
-      } catch {
-        // Ignorăm
-      }
-      return;
-    }
-
-    const fallbackUri = currentAsset.uri || null;
-    setPlayableVideoUri(fallbackUri);
-
-    getAssetInfoAsync(currentAsset.id)
-      .then((info) => {
-        if (cancelled) return;
-        setPlayableVideoUri(info?.localUri || fallbackUri);
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setPlayableVideoUri(fallbackUri);
-        }
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [currentAsset, videoPlayer]);
-
-  useEffect(() => {
-    if (!isVideo || !playableVideoUri) return;
-    let active = true;
-    (async () => {
-      try {
-        await videoPlayer.replaceAsync(playableVideoUri);
-        if (active) {
-          videoPlayer.muted = true;
-          videoPlayer.loop = true;
-          videoPlayer.pause();
-        }
-      } catch {
-        try {
-          videoPlayer.replace(playableVideoUri);
-          if (active) {
-            videoPlayer.muted = true;
-            videoPlayer.loop = true;
-            videoPlayer.pause();
-          }
-        } catch {
-          // Ignorăm
-        }
-      }
-    })();
-
-    return () => {
-      active = false;
-    };
-  }, [isVideo, playableVideoUri, videoPlayer]);
 
   const currentSource = useMemo(
     () => (currentAsset?.uri ? { uri: currentAsset.uri } : null),
@@ -336,6 +253,7 @@ export default function SortDeckScreen({
     savedPinchY.value = 0;
     hapticArmedRef.current = false;
     isSwipingRef.current = false;
+    lastTapTimeRef.current = 0;
   }, [
     translateX,
     translateY,
@@ -366,7 +284,7 @@ export default function SortDeckScreen({
   }, []);
 
   const handleZoneTap = useCallback(
-    (x, width) => {
+    (absX) => {
       if (!currentAsset || isSwipingRef.current) return;
 
       const now = Date.now();
@@ -378,15 +296,14 @@ export default function SortDeckScreen({
         return;
       }
 
-      const safeWidth = width > 0 ? width : SCREEN_WIDTH;
-      const leftEdge = safeWidth * EDGE_ZONE_RATIO;
-      const rightEdge = safeWidth * (1 - EDGE_ZONE_RATIO);
+      const leftEdge = SCREEN_WIDTH * EDGE_ZONE_RATIO;
+      const rightEdge = SCREEN_WIDTH * (1 - EDGE_ZONE_RATIO);
 
-      if (x <= leftEdge) {
+      if (absX <= leftEdge) {
         if (index > 0) {
           onNavigateStep(-1);
         }
-      } else if (x >= rightEdge) {
+      } else if (absX >= rightEdge) {
         if (index + 1 < totalInQueue) {
           onNavigateStep(1);
         }
@@ -492,7 +409,7 @@ export default function SortDeckScreen({
     .maxDistance(12)
     .onEnd((event, success) => {
       if (success) {
-        runOnJS(handleZoneTap)(event.x, deckWidth.value);
+        runOnJS(handleZoneTap)(event.absoluteX);
       }
     });
 
@@ -557,11 +474,14 @@ export default function SortDeckScreen({
         );
       }
       runOnJS(setSwipingFlag)(false);
+    })
+    .onFinalize(() => {
+      runOnJS(setSwipingFlag)(false);
     });
 
   const panGesture = Gesture.Pan()
     .enabled(Boolean(currentAsset))
-    .minDistance(10)
+    .minDistance(14)
     .onStart(() => {
       runOnJS(hideInspect)();
       hapticArmedRef.current = false;
@@ -632,12 +552,16 @@ export default function SortDeckScreen({
         translateY.value = withSpring(0, { damping: 24, stiffness: 320 });
         runOnJS(setSwipingFlag)(false);
       }
+    })
+    .onFinalize(() => {
+      runOnJS(setSwipingFlag)(false);
     });
 
   const cardGesture = Gesture.Simultaneous(
     pinchGesture,
     longPressGesture,
-    Gesture.Exclusive(panGesture, singleTapGesture)
+    panGesture,
+    singleTapGesture
   );
 
   const animatedCardStyle = useAnimatedStyle(() => {
@@ -677,13 +601,6 @@ export default function SortDeckScreen({
     if (!swipeActionEnabled) return { opacity: 0 };
     return {
       opacity: Math.min(Math.max(-translateY.value / SWIPE_THRESHOLD_Y, 0), 1),
-    };
-  });
-
-  const toastAnimatedStyle = useAnimatedStyle(() => {
-    return {
-      opacity: toastOpacity.value,
-      transform: [{ translateY: toastTranslateY.value }],
     };
   });
 
@@ -788,8 +705,15 @@ export default function SortDeckScreen({
         <View
           style={styles.compactDeckBox}
           onLayout={(e) => {
-            const w = e.nativeEvent?.layout?.width;
-            if (w > 0) deckWidth.value = w;
+            const { width, height } = e.nativeEvent?.layout || {};
+            if (width > 0) deckWidth.value = width;
+            if (width > 0 && height > 0) {
+              setDeckSize((prev) =>
+                prev.width === width && prev.height === height
+                  ? prev
+                  : { width, height }
+              );
+            }
           }}
         >
           {nextSource ? (
@@ -798,6 +722,7 @@ export default function SortDeckScreen({
               style={[styles.photo, styles.hiddenPreload]}
               contentFit="contain"
               cachePolicy="memory-disk"
+              priority="low"
               transition={0}
             />
           ) : null}
@@ -805,12 +730,19 @@ export default function SortDeckScreen({
           {currentAsset ? (
             <GestureDetector gesture={cardGesture}>
               <Animated.View style={[styles.cardBox, animatedCardStyle]}>
-                <Animated.View style={[styles.photoWrap, animatedPhotoStyle]}>
-                  {isVideo && playableVideoUri ? (
+                <Animated.View
+                  style={[
+                    styles.photoFrame,
+                    fittedFrameStyle,
+                    { borderColor: frameBorderCol },
+                    animatedPhotoStyle,
+                  ]}
+                >
+                  {isVideo && activeVideoSource ? (
                     <VideoView
                       player={videoPlayer}
                       style={styles.photo}
-                      contentFit="contain"
+                      contentFit="fill"
                       nativeControls={true}
                       allowsFullscreen={true}
                     />
@@ -818,11 +750,21 @@ export default function SortDeckScreen({
                     <Image
                       source={currentSource}
                       style={styles.photo}
-                      contentFit="contain"
+                      contentFit="fill"
                       cachePolicy="memory-disk"
+                      priority="high"
                       transition={0}
                     />
                   )}
+
+                  <Animated.View
+                    pointerEvents="none"
+                    style={[
+                      styles.edgeFlashOverlay,
+                      { borderColor: edgeFlashColor },
+                      edgeFlashStyle,
+                    ]}
+                  />
                 </Animated.View>
 
                 {isVideo ? (
@@ -875,37 +817,10 @@ export default function SortDeckScreen({
               )}
             </View>
           )}
-
-          {actionToast ? (
-            <>
-              <Animated.View
-                pointerEvents="none"
-                style={[
-                  styles.edgeFlashOverlay,
-                  { borderColor: actionToast.edgeColor },
-                  edgeFlashStyle,
-                ]}
-              />
-              <Animated.View
-                pointerEvents="none"
-                style={[
-                  styles.actionFeedbackBanner,
-                  {
-                    backgroundColor: actionToast.bgColor,
-                    borderColor: actionToast.borderColor,
-                  },
-                  toastAnimatedStyle,
-                ]}
-              >
-                <Text style={styles.actionFeedbackText}>{actionToast.label}</Text>
-              </Animated.View>
-            </>
-          ) : null}
         </View>
       </View>
 
       <View style={styles.actionsWrap}>
-        {/* Rând utilitar: Undo (stânga) · Share & Favorit (centru) · Skip (dreapta) */}
         <View style={styles.utilityRow}>
           <TouchableOpacity
             activeOpacity={0.75}
@@ -974,7 +889,6 @@ export default function SortDeckScreen({
           </TouchableOpacity>
         </View>
 
-        {/* Rând principal: Stânga ȘTERGE · Mijloc MUNCĂ · Dreapta AMINTIRE */}
         <View style={styles.primaryDecisionsRow}>
           <TouchableOpacity
             activeOpacity={0.75}
@@ -1052,7 +966,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  photoWrap: { width: '100%', height: '100%' },
+  photoFrame: {
+    borderWidth: 1,
+    overflow: 'hidden',
+  },
   hiddenPreload: {
     position: 'absolute',
     top: 0,
@@ -1089,27 +1006,12 @@ const styles = StyleSheet.create({
   inspectText: { color: '#FFFFFF', fontSize: 12, fontWeight: '700', letterSpacing: 0.4 },
   edgeFlashOverlay: {
     position: 'absolute',
-    top: 2,
-    left: 2,
-    right: 2,
-    bottom: 2,
-    borderWidth: 3,
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    borderWidth: 2,
     zIndex: 15,
-  },
-  actionFeedbackBanner: {
-    position: 'absolute',
-    top: 14,
-    alignSelf: 'center',
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-    borderWidth: 1.5,
-    zIndex: 20,
-  },
-  actionFeedbackText: {
-    color: '#FFFFFF',
-    fontSize: 12,
-    fontWeight: '900',
-    letterSpacing: 0.8,
   },
   emptyBox: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 20 },
   photo: { width: '100%', height: '100%' },

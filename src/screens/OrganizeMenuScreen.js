@@ -1,5 +1,6 @@
 import React from 'react';
 import {
+  ActivityIndicator,
   SafeAreaView,
   ScrollView,
   StyleSheet,
@@ -7,221 +8,294 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { MONTH_CARD_COLORS } from '../constants/sortator';
+import { Ionicons } from '@expo/vector-icons';
 
 export default function OrganizeMenuScreen({
   themeMode = 'amoled',
-  hideSorted = false,
   videoMode = 'include',
   videosCount = 0,
-  keptCount,
-  favCount,
-  trashCount,
-  memoriesCount,
-  workCount,
-  exactAllCount,
-  loadedCount,
-  last24hCount,
-  screenshotsCount,
-  monthsList,
-  hasNextPage,
-  loadingMore,
+  trashCount = 0,
+  memoriesCount = 0,
+  workCount = 0,
+  exactAllCount = 0,
+  last24hCount = 0,
+  screenshotsCount = 0,
+  monthsList = [],
+  hasNextPage = false,
+  loadingMore = false,
   onOpenSettings,
   onOpenTrash,
   onSelectFilter,
-  onChangeVideoMode,
   onLoadAllRemaining,
 }) {
   const isWhite = themeMode === 'white';
   const bg = isWhite ? '#FFFFFF' : '#000000';
-  const panelBg = isWhite ? '#F3F4F6' : '#0A0A0A';
-  const borderCol = isWhite ? '#D1D5DB' : '#262626';
+  const surface = isWhite ? '#F3F4F6' : '#0A0A0A';
+  const border = isWhite ? '#D1D5DB' : '#262626';
   const textMain = isWhite ? '#000000' : '#FFFFFF';
   const textSub = isWhite ? '#4B5563' : '#A3A3A3';
 
-  const videoStatusLabel =
+  const videoLabel =
     videoMode === 'exclude'
-      ? 'Video: Exclus'
+      ? 'Exclus'
       : videoMode === 'only'
-      ? 'Video: Doar'
-      : 'Video: Inclus';
+      ? 'Doar video'
+      : 'Inclus';
+
+  const renderRow = ({ key, icon, title, count, rowBg, textColor, badgeBg, onPress }) => (
+    <TouchableOpacity
+      key={key}
+      activeOpacity={0.8}
+      style={[styles.menuRow, { backgroundColor: rowBg }]}
+      onPress={onPress}
+    >
+      <View style={styles.rowLeft}>
+        <Ionicons name={icon} size={18} color={textColor} />
+        <Text style={[styles.rowTitle, { color: textColor }]} numberOfLines={1}>
+          {title}
+        </Text>
+      </View>
+      <View style={[styles.countPill, { backgroundColor: badgeBg }]}>
+        <Text style={[styles.rowCount, { color: textColor }]}>{count}</Text>
+      </View>
+    </TouchableOpacity>
+  );
 
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: bg }]}>
-      <View style={styles.menuHeader}>
-        <Text style={[styles.menuTitle, { color: textMain }]}>Organize</Text>
-        <View style={styles.topBadges}>
+      <View style={styles.topHeader}>
+        <View style={styles.headerLeft}>
+          <Text style={[styles.screenTitle, { color: textMain }]} numberOfLines={1}>
+            Organize
+          </Text>
+          <Text style={[styles.summaryLine, { color: textSub }]} numberOfLines={1}>
+            {memoriesCount} amintiri · {workCount} muncă · Video: {videoLabel}
+          </Text>
+        </View>
+
+        <View style={styles.headerButtons}>
           <TouchableOpacity
-            style={[styles.settingsBtn, { backgroundColor: panelBg, borderColor: borderCol }]}
+            style={[styles.iconHeaderBtn, { backgroundColor: surface, borderColor: border }]}
             onPress={onOpenSettings}
           >
-            <Text style={[styles.settingsBtnText, { color: textMain }]}>Setări</Text>
+            <Ionicons name="settings-outline" size={17} color={textMain} />
           </TouchableOpacity>
-          <TouchableOpacity
-            style={[styles.trashBadge, trashCount === 0 && styles.disabledBtn]}
-            disabled={trashCount === 0}
-            onPress={onOpenTrash}
-          >
-            <Text style={styles.trashBadgeText}>Șterge ({trashCount})</Text>
+
+          <TouchableOpacity style={styles.trashBtn} onPress={onOpenTrash}>
+            <Ionicons name="trash-outline" size={15} color="#FFFFFF" />
+            <Text style={styles.trashBtnText}>{trashCount}</Text>
           </TouchableOpacity>
         </View>
       </View>
 
-      <View style={styles.statsStrip}>
-        <Text style={[styles.statText, { color: textSub }]}>Amintiri: {memoriesCount}</Text>
-        <Text style={[styles.statText, { color: textSub }]}>Muncă/Foi: {workCount}</Text>
-        <Text style={[styles.statText, { color: textSub }]}>În coș: {trashCount}</Text>
-        <Text style={[styles.statText, { color: textSub }]}>{videoStatusLabel}</Text>
-      </View>
+      <ScrollView contentContainerStyle={styles.scrollBody}>
+        <Text style={[styles.sectionLabel, { color: textSub }]}>
+          CATEGORII SEPARATE
+        </Text>
+        <View style={styles.groupStack}>
+          {renderRow({
+            key: 'MEMORIES',
+            icon: 'heart-outline',
+            title: 'Amintiri',
+            count: memoriesCount,
+            rowBg: '#1D4ED8',
+            textColor: '#FFFFFF',
+            badgeBg: 'rgba(0, 0, 0, 0.24)',
+            onPress: () => onSelectFilter('MEMORIES'),
+          })}
 
-      <ScrollView contentContainerStyle={styles.menuList}>
-        <Text style={[styles.sectionLabel, { color: textSub }]}>Categorii separate</Text>
+          {renderRow({
+            key: 'WORK',
+            icon: 'briefcase-outline',
+            title: 'Muncă / Foi',
+            count: workCount,
+            rowBg: '#B45309',
+            textColor: '#FFFFFF',
+            badgeBg: 'rgba(0, 0, 0, 0.24)',
+            onPress: () => onSelectFilter('WORK'),
+          })}
+        </View>
 
-        <TouchableOpacity
-          style={[styles.menuCard, styles.menuCardMemories]}
-          onPress={() => onSelectFilter('MEMORIES')}
-        >
-          <Text style={styles.menuCardTitleLight}>Amintiri</Text>
-          <Text style={styles.menuCardCountLight}>{memoriesCount}</Text>
-        </TouchableOpacity>
+        <Text style={[styles.sectionLabel, { color: textSub }]}>
+          SECȚIUNI PRINCIPALE
+        </Text>
+        <View style={styles.groupStack}>
+          {renderRow({
+            key: 'ALL',
+            icon: 'images-outline',
+            title: videoMode === 'exclude' ? 'Doar poze' : 'Toate',
+            count: exactAllCount,
+            rowBg: '#F3F4F6',
+            textColor: '#111827',
+            badgeBg: 'rgba(17, 24, 39, 0.12)',
+            onPress: () => onSelectFilter('ALL'),
+          })}
 
-        <TouchableOpacity
-          style={[styles.menuCard, styles.menuCardWork]}
-          onPress={() => onSelectFilter('WORK')}
-        >
-          <Text style={styles.menuCardTitleLight}>Muncă / Foi</Text>
-          <Text style={styles.menuCardCountLight}>{workCount}</Text>
-        </TouchableOpacity>
+          {renderRow({
+            key: 'VIDEOS',
+            icon: 'videocam-outline',
+            title: 'Doar videouri',
+            count: videosCount,
+            rowBg: '#92400E',
+            textColor: '#FFFFFF',
+            badgeBg: 'rgba(0, 0, 0, 0.26)',
+            onPress: () => onSelectFilter('VIDEOS'),
+          })}
 
-        <Text style={[styles.sectionLabel, { color: textSub }]}>Secțiuni principale</Text>
+          {renderRow({
+            key: 'LAST_24H',
+            icon: 'time-outline',
+            title: 'Ultimele 24h',
+            count: last24hCount,
+            rowBg: '#115E59',
+            textColor: '#FFFFFF',
+            badgeBg: 'rgba(0, 0, 0, 0.24)',
+            onPress: () => onSelectFilter('LAST_24H'),
+          })}
 
-        <TouchableOpacity
-          style={[styles.menuCard, styles.menuCardPrimary]}
-          onPress={() => onSelectFilter('ALL')}
-        >
-          <Text style={styles.menuCardTitle}>
-            {videoMode === 'exclude' ? 'Toate (fără video)' : 'Toate'}
-          </Text>
-          <Text style={styles.menuCardCount}>{exactAllCount}</Text>
-        </TouchableOpacity>
+          {renderRow({
+            key: 'RANDOM',
+            icon: 'shuffle-outline',
+            title: 'Random',
+            count: exactAllCount,
+            rowBg: '#5B21B6',
+            textColor: '#FFFFFF',
+            badgeBg: 'rgba(0, 0, 0, 0.24)',
+            onPress: () => onSelectFilter('RANDOM'),
+          })}
 
-        <TouchableOpacity
-          style={[styles.menuCard, styles.menuCardVideos]}
-          onPress={() => onSelectFilter('VIDEOS')}
-        >
-          <Text style={styles.menuCardTitleLight}>Doar videouri</Text>
-          <Text style={styles.menuCardCountLight}>{videosCount}</Text>
-        </TouchableOpacity>
+          {renderRow({
+            key: 'SCREENSHOTS',
+            icon: 'phone-portrait-outline',
+            title: 'Capturi de ecran',
+            count: screenshotsCount,
+            rowBg: '#E5E7EB',
+            textColor: '#111827',
+            badgeBg: 'rgba(17, 24, 39, 0.12)',
+            onPress: () => onSelectFilter('SCREENSHOTS'),
+          })}
+        </View>
 
-        <TouchableOpacity
-          style={[styles.menuCard, styles.menuCardRecent]}
-          onPress={() => onSelectFilter('LAST_24H')}
-        >
-          <Text style={styles.menuCardTitleLight}>Ultimele 24h</Text>
-          <Text style={styles.menuCardCountLight}>{last24hCount}</Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          style={[styles.menuCard, styles.menuCardAccent]}
-          onPress={() => onSelectFilter('RANDOM')}
-        >
-          <Text style={styles.menuCardTitleLight}>Random</Text>
-          <Text style={styles.menuCardCountLight}>{loadedCount}</Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          style={[styles.menuCard, styles.menuCardMuted]}
-          onPress={() => onSelectFilter('SCREENSHOTS')}
-        >
-          <Text style={styles.menuCardTitle}>Capturi de ecran</Text>
-          <Text style={styles.menuCardCount}>{screenshotsCount}</Text>
-        </TouchableOpacity>
+        {monthsList.length > 0 ? (
+          <>
+            <Text style={[styles.sectionLabel, { color: textSub }]}>PE LUNI</Text>
+            <View style={styles.groupStack}>
+              {monthsList.map((m, idx) => {
+                const colors = ['#BBF7D0', '#FECACA', '#FDE68A', '#BFDBFE'];
+                return renderRow({
+                  key: `MONTH:${m.key}`,
+                  icon: 'calendar-outline',
+                  title: m.key,
+                  count: m.count,
+                  rowBg: colors[idx % colors.length],
+                  textColor: '#111827',
+                  badgeBg: 'rgba(17, 24, 39, 0.12)',
+                  onPress: () => onSelectFilter(`MONTH:${m.key}`),
+                });
+              })}
+            </View>
+          </>
+        ) : null}
 
         {hasNextPage ? (
           <TouchableOpacity
-            style={[styles.loadMoreBtn, { backgroundColor: panelBg, borderColor: borderCol }]}
+            style={[styles.loadMoreBtn, { backgroundColor: surface, borderColor: border }]}
             onPress={onLoadAllRemaining}
             disabled={loadingMore}
           >
-            <Text style={[styles.loadMoreText, { color: textMain }]}>
-              {loadingMore
-                ? 'Se încarcă restul galeriei...'
-                : `Reîncarcă restul galeriei (${loadedCount} / ${exactAllCount})`}
-            </Text>
+            {loadingMore ? (
+              <ActivityIndicator size="small" />
+            ) : (
+              <Text style={[styles.loadMoreText, { color: textMain }]}>
+                Încarcă restul elementelor din galerie
+              </Text>
+            )}
           </TouchableOpacity>
         ) : null}
-
-        <Text style={[styles.sectionLabel, { color: textSub }]}>Pe luni</Text>
-
-        {monthsList.map((m, idx) => {
-          const bgCard = MONTH_CARD_COLORS[idx % MONTH_CARD_COLORS.length];
-          return (
-            <TouchableOpacity
-              key={m.key}
-              style={[styles.menuCard, { backgroundColor: bgCard }]}
-              onPress={() => onSelectFilter(`MONTH:${m.key}`)}
-            >
-              <Text style={styles.menuCardTitle}>{m.key}</Text>
-              <Text style={styles.menuCardCount}>{m.count}</Text>
-            </TouchableOpacity>
-          );
-        })}
       </ScrollView>
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, justifyContent: 'space-between' },
-  menuHeader: {
+  container: { flex: 1 },
+  topHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingHorizontal: 16,
+    paddingHorizontal: 14,
     paddingTop: 10,
+    paddingBottom: 6,
+    gap: 8,
   },
-  menuTitle: { fontSize: 24, fontWeight: '800', letterSpacing: 0.5 },
-  topBadges: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  settingsBtn: { paddingHorizontal: 10, paddingVertical: 6, borderWidth: 1 },
-  settingsBtnText: { fontWeight: '600', fontSize: 12 },
-  trashBadge: { backgroundColor: '#DC2626', paddingHorizontal: 12, paddingVertical: 6, borderWidth: 1, borderColor: '#EF4444' },
-  trashBadgeText: { color: '#FFF', fontWeight: '700', fontSize: 13 },
-  statsStrip: { flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: 16, paddingTop: 6, paddingBottom: 4 },
-  statText: { fontSize: 11, fontWeight: '600' },
-  menuList: { padding: 16, paddingBottom: 32, gap: 8 },
+  headerLeft: {
+    flex: 1,
+    flexShrink: 1,
+  },
+  screenTitle: { fontSize: 28, fontWeight: '800', letterSpacing: -0.3 },
+  summaryLine: { fontSize: 11, fontWeight: '600', marginTop: 2 },
+  headerButtons: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    flexShrink: 0,
+  },
+  iconHeaderBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  trashBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: '#DC2626',
+    paddingHorizontal: 11,
+    paddingVertical: 8,
+    borderWidth: 1,
+    borderColor: '#EF4444',
+  },
+  trashBtnText: { color: '#FFFFFF', fontSize: 13, fontWeight: '800' },
+  scrollBody: { paddingHorizontal: 14, paddingBottom: 28 },
   sectionLabel: {
     fontSize: 11,
-    fontWeight: '700',
-    textTransform: 'uppercase',
-    letterSpacing: 0.8,
-    marginTop: 6,
+    fontWeight: '800',
+    letterSpacing: 0.7,
+    marginTop: 14,
+    marginBottom: 8,
   },
-  menuCard: {
+  groupStack: { gap: 8 },
+  menuRow: {
+    minHeight: 48,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
     flexDirection: 'row',
-    justifyContent: 'space-between',
     alignItems: 'center',
-    paddingHorizontal: 16,
-    paddingVertical: 15,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.12)',
+    justifyContent: 'space-between',
+    gap: 10,
   },
-  menuCardMemories: { backgroundColor: '#1D4ED8' },
-  menuCardWork: { backgroundColor: '#B45309' },
-  menuCardPrimary: { backgroundColor: '#E5E7EB' },
-  menuCardVideos: { backgroundColor: '#92400E' },
-  menuCardRecent: { backgroundColor: '#0F766E' },
-  menuCardAccent: { backgroundColor: '#6D28D9' },
-  menuCardMuted: { backgroundColor: '#D1D5DB' },
-  menuCardTitle: { color: '#000000', fontSize: 15, fontWeight: '700' },
-  menuCardCount: { color: '#000000', fontSize: 15, fontWeight: '800' },
-  menuCardTitleLight: { color: '#FFFFFF', fontSize: 15, fontWeight: '700' },
-  menuCardCountLight: { color: '#FFFFFF', fontSize: 15, fontWeight: '800' },
+  rowLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    flex: 1,
+  },
+  rowTitle: { fontSize: 16, fontWeight: '800', flexShrink: 1 },
+  countPill: {
+    paddingHorizontal: 10,
+    paddingVertical: 3,
+    borderRadius: 999,
+    minWidth: 38,
+    alignItems: 'center',
+  },
+  rowCount: { fontSize: 14, fontWeight: '800' },
   loadMoreBtn: {
-    marginTop: 6,
+    marginTop: 14,
     paddingVertical: 12,
     alignItems: 'center',
     borderWidth: 1,
   },
-  loadMoreText: { fontSize: 13, fontWeight: '600' },
-  disabledBtn: { opacity: 0.35 },
+  loadMoreText: { fontSize: 12, fontWeight: '700' },
 });
