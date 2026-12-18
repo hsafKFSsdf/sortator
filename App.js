@@ -39,6 +39,52 @@ const VIDEO_MEDIA_TYPE = MediaLibrary.MediaType?.video || 'video';
 const MIN_MONTH_ITEMS = 15;
 const PREFETCH_DEBOUNCE_MS = 180;
 const BATCH_SAVE_THRESHOLD = 12;
+const LARGE_FILE_THRESHOLD_BYTES = 50 * 1024 * 1024;
+const SIZE_CACHE_KEY = `${STORAGE_KEY}:size_cache_v1`;
+const INITIAL_PHOTO_PAGES = 2;
+const INITIAL_VIDEO_PAGES = 1;
+const BACKGROUND_CHUNK_PAGES = 8;
+
+function estimateAssetBytes(asset, sizeCache = {}) {
+  if (!asset) return 0;
+  if (typeof asset.fileSize === 'number' && asset.fileSize > 0) {
+    return asset.fileSize;
+  }
+  const cached = sizeCache?.[asset.id];
+  if (typeof cached === 'number' && cached > 0) {
+    return cached;
+  }
+
+  const w = asset.width || 0;
+  const h = asset.height || 0;
+  const pixels = w * h;
+
+  if (asset.mediaType === VIDEO_MEDIA_TYPE) {
+    const duration = Math.max(asset.duration || 0, 1);
+    let bytesPerSec = 2.0 * 1024 * 1024;
+    if (pixels >= 3840 * 2160 * 0.8) {
+      bytesPerSec = 5.5 * 1024 * 1024;
+    } else if (pixels > 0 && pixels < 1280 * 720 * 0.9) {
+      bytesPerSec = 0.9 * 1024 * 1024;
+    }
+    return Math.round(duration * bytesPerSec);
+  }
+
+  if (pixels > 0) {
+    return Math.round(pixels * 0.45);
+  }
+  return 0;
+}
+
+function formatTotalBytes(bytes) {
+  if (!bytes || bytes <= 0) return '0 MB';
+  const gb = 1024 * 1024 * 1024;
+  const mb = 1024 * 1024;
+  if (bytes >= gb) {
+    return `${(bytes / gb).toFixed(1)} GB`;
+  }
+  return `${Math.round(bytes / mb)} MB`;
+}
 
 export default function App() {
   const [permission, requestPermission] = MediaLibrary.usePermissions();
@@ -52,6 +98,7 @@ export default function App() {
   const [allGalleryAssets, setAllGalleryAssets] = useState([]);
   const [totalGalleryCount, setTotalGalleryCount] = useState(0);
   const [assetMap, setAssetMap] = useState({});
+  const [sizeCache, setSizeCache] = useState({});
   const [index, setIndex] = useState(0);
   const [sessionSortedCount, setSessionSortedCount] = useState(0);
 
@@ -65,6 +112,9 @@ export default function App() {
   const [hapticsEnabled, setHapticsEnabled] = useState(true);
   const [confirmDeleteEnabled, setConfirmDeleteEnabled] = useState(true);
   const [newestFirst, setNewestFirst] = useState(true);
+  const [showPhotoFrameEnabled, setShowPhotoFrameEnabled] = useState(true);
+  const [showWorkButtonEnabled, setShowWorkButtonEnabled] = useState(true);
+  const [showProgressBarEnabled, setShowProgressBarEnabled] = useState(false);
 
   const [trashModalVisible, setTrashModalVisible] = useState(false);
   const [settingsModalVisible, setSettingsModalVisible] = useState(false);
@@ -79,6 +129,8 @@ export default function App() {
   const seenIdsRef = useRef(new Set());
   const pendingWritesRef = useRef(0);
   const prefetchTimerRef = useRef(null);
+  const sizeCacheRef = useRef({});
+  const sizeDirtyRef = useRef(false);
   const latestStateRef = useRef({
     decisionsMap: {},
     themeMode: 'amoled',
@@ -88,6 +140,9 @@ export default function App() {
     hapticsEnabled: true,
     confirmDeleteEnabled: true,
     newestFirst: true,
+    showPhotoFrameEnabled: true,
+    showWorkButtonEnabled: true,
+    showProgressBarEnabled: false,
   });
   const isFetchingRef = useRef(false);
 
@@ -102,7 +157,19 @@ export default function App() {
   const hasNextPage = photoHasNextRef.current || videoHasNextRef.current;
 
   const buildStoragePayload = useCallback(
-    (mapObj, theme, hide, swipe, vidMode, haptics, confirmDel, newest) => {
+    (
+      mapObj,
+      theme,
+      hide,
+      swipe,
+      vidMode,
+      haptics,
+      confirmDel,
+      newest,
+      photoFrame,
+      workBtn,
+      progressBar
+    ) => {
       const kept = [];
       const trash = [];
       const fav = [];
@@ -137,10 +204,29 @@ export default function App() {
         hapticsEnabled: haptics,
         confirmDeleteEnabled: confirmDel,
         newestFirst: newest,
+        showPhotoFrameEnabled: photoFrame,
+        showWorkButtonEnabled: workBtn,
+        showProgressBarEnabled: progressBar,
       };
     },
     []
   );
+
+  const flushSizeCache = useCallback(async () => {
+    if (!sizeDirtyRef.current) return;
+    sizeDirtyRef.current = false;
+    try {
+      const entries = Object.entries(sizeCacheRef.current);
+      const trimmed =
+        entries.length > 1500
+          ? Object.fromEntries(entries.slice(entries.length - 1500))
+          : sizeCacheRef.current;
+      sizeCacheRef.current = trimmed;
+      await AsyncStorage.setItem(SIZE_CACHE_KEY, JSON.stringify(trimmed));
+    } catch {
+      // Ignorăm erorile de cache
+    }
+  }, []);
 
   const flushStorage = useCallback(
     async (overrideRef = null) => {
@@ -154,16 +240,28 @@ export default function App() {
         current.videoMode,
         current.hapticsEnabled,
         current.confirmDeleteEnabled,
-        current.newestFirst
+        current.newestFirst,
+        current.showPhotoFrameEnabled,
+        current.showWorkButtonEnabled,
+        current.showProgressBarEnabled
       );
       try {
         await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
       } catch {
         // Ignorăm erorile ocazionale de scriere
       }
+      await flushSizeCache();
     },
-    [buildStoragePayload]
+    [buildStoragePayload, flushSizeCache]
   );
+
+  const handleAssetSizeResolved = useCallback((assetId, bytes) => {
+    if (!assetId || typeof bytes !== 'number' || bytes <= 0) return;
+    if (sizeCacheRef.current[assetId] === bytes) return;
+    sizeCacheRef.current = { ...sizeCacheRef.current, [assetId]: bytes };
+    sizeDirtyRef.current = true;
+    setSizeCache(sizeCacheRef.current);
+  }, []);
 
   const schedulePersist = useCallback(
     (
@@ -175,6 +273,9 @@ export default function App() {
       nextHaptics,
       nextConfirmDel,
       nextNewest,
+      nextPhotoFrame,
+      nextWorkBtn,
+      nextProgressBar,
       force = false
     ) => {
       const nextRef = {
@@ -186,6 +287,9 @@ export default function App() {
         hapticsEnabled: nextHaptics,
         confirmDeleteEnabled: nextConfirmDel,
         newestFirst: nextNewest,
+        showPhotoFrameEnabled: nextPhotoFrame,
+        showWorkButtonEnabled: nextWorkBtn,
+        showProgressBarEnabled: nextProgressBar,
       };
       latestStateRef.current = nextRef;
       pendingWritesRef.current += 1;
@@ -207,6 +311,9 @@ export default function App() {
       const nextHaptics = overrides.hapticsEnabled ?? hapticsEnabled;
       const nextConfirm = overrides.confirmDeleteEnabled ?? confirmDeleteEnabled;
       const nextNewest = overrides.newestFirst ?? newestFirst;
+      const nextPhotoFrame = overrides.showPhotoFrameEnabled ?? showPhotoFrameEnabled;
+      const nextWorkBtn = overrides.showWorkButtonEnabled ?? showWorkButtonEnabled;
+      const nextProgressBar = overrides.showProgressBarEnabled ?? showProgressBarEnabled;
 
       schedulePersist(
         decisionsMap,
@@ -217,6 +324,9 @@ export default function App() {
         nextHaptics,
         nextConfirm,
         nextNewest,
+        nextPhotoFrame,
+        nextWorkBtn,
+        nextProgressBar,
         true
       );
     },
@@ -229,6 +339,9 @@ export default function App() {
       hapticsEnabled,
       confirmDeleteEnabled,
       newestFirst,
+      showPhotoFrameEnabled,
+      showWorkButtonEnabled,
+      showProgressBarEnabled,
       schedulePersist,
     ]
   );
@@ -269,6 +382,15 @@ export default function App() {
           : true;
       const newestInit =
         typeof saved.newestFirst === 'boolean' ? saved.newestFirst : true;
+      const photoFrameInit =
+        typeof saved.showPhotoFrameEnabled === 'boolean'
+          ? saved.showPhotoFrameEnabled
+          : true;
+      const workBtnInit =
+        typeof saved.showWorkButtonEnabled === 'boolean'
+          ? saved.showWorkButtonEnabled
+          : true;
+      const progressBarInit = Boolean(saved.showProgressBarEnabled);
 
       latestStateRef.current = {
         decisionsMap: initMap,
@@ -279,6 +401,9 @@ export default function App() {
         hapticsEnabled: hapticsInit,
         confirmDeleteEnabled: confirmDelInit,
         newestFirst: newestInit,
+        showPhotoFrameEnabled: photoFrameInit,
+        showWorkButtonEnabled: workBtnInit,
+        showProgressBarEnabled: progressBarInit,
       };
 
       setDecisionsMap(initMap);
@@ -289,6 +414,9 @@ export default function App() {
       setHapticsEnabled(hapticsInit);
       setConfirmDeleteEnabled(confirmDelInit);
       setNewestFirst(newestInit);
+      setShowPhotoFrameEnabled(photoFrameInit);
+      setShowWorkButtonEnabled(workBtnInit);
+      setShowProgressBarEnabled(progressBarInit);
       setHistory([]);
       setIndex(0);
 
@@ -306,7 +434,10 @@ export default function App() {
       videoMode,
       hapticsEnabled,
       confirmDeleteEnabled,
-      newestFirst
+      newestFirst,
+      showPhotoFrameEnabled,
+      showWorkButtonEnabled,
+      showProgressBarEnabled
     );
     return JSON.stringify(payload, null, 2);
   }, [
@@ -319,6 +450,9 @@ export default function App() {
     hapticsEnabled,
     confirmDeleteEnabled,
     newestFirst,
+    showPhotoFrameEnabled,
+    showWorkButtonEnabled,
+    showProgressBarEnabled,
   ]);
 
   const importProgressJson = useCallback(
@@ -407,6 +541,21 @@ export default function App() {
     persistCurrentPrefs({ newestFirst: value });
   };
 
+  const handleToggleShowPhotoFrame = async (value) => {
+    setShowPhotoFrameEnabled(value);
+    persistCurrentPrefs({ showPhotoFrameEnabled: value });
+  };
+
+  const handleToggleShowWorkButton = async (value) => {
+    setShowWorkButtonEnabled(value);
+    persistCurrentPrefs({ showWorkButtonEnabled: value });
+  };
+
+  const handleToggleShowProgressBar = async (value) => {
+    setShowProgressBarEnabled(value);
+    persistCurrentPrefs({ showProgressBarEnabled: value });
+  };
+
   const handleChangeVideoMode = useCallback(
     async (nextMode) => {
       if (!['include', 'exclude', 'only'].includes(nextMode)) return;
@@ -422,92 +571,106 @@ export default function App() {
     [selectedFilter, persistCurrentPrefs]
   );
 
-  const fetchAllRemainingPhotos = useCallback(async (showSpinner = true) => {
-    if (
-      isFetchingRef.current ||
-      (!photoHasNextRef.current && !videoHasNextRef.current)
-    ) {
-      return;
-    }
-    isFetchingRef.current = true;
-    if (showSpinner) setLoadingMore(true);
-
-    try {
-      let allNew = [];
-      let totalPhotos = 0;
-      let totalVideos = 0;
-
-      let loops = 0;
-      while (photoHasNextRef.current && loops < 250) {
-        loops += 1;
-        const page = await getAssetsAsync({
-          mediaType: PHOTO_MEDIA_TYPE,
-          first: FETCH_PAGE_SIZE,
-          after: photoCursorRef.current || undefined,
-        });
-        if (typeof page.totalCount === 'number') totalPhotos = page.totalCount;
-        photoCursorRef.current = page.endCursor || null;
-        photoHasNextRef.current = Boolean(page.hasNextPage);
-
-        const batch = (page.assets || []).map((a) => ({
-          ...a,
-          mediaType: a.mediaType || PHOTO_MEDIA_TYPE,
-        }));
-        const fresh = batch.filter((a) => !seenIdsRef.current.has(a.id));
-        fresh.forEach((a) => seenIdsRef.current.add(a.id));
-        allNew = [...allNew, ...fresh];
+  const fetchGalleryChunk = useCallback(
+    async ({ maxPhotoPages = 250, maxVideoPages = 250, showSpinner = true } = {}) => {
+      if (
+        isFetchingRef.current ||
+        (!photoHasNextRef.current && !videoHasNextRef.current)
+      ) {
+        return;
       }
+      isFetchingRef.current = true;
+      if (showSpinner) setLoadingMore(true);
 
-      loops = 0;
-      while (videoHasNextRef.current && loops < 250) {
-        loops += 1;
-        const page = await getAssetsAsync({
-          mediaType: VIDEO_MEDIA_TYPE,
-          first: FETCH_PAGE_SIZE,
-          after: videoCursorRef.current || undefined,
-        });
-        if (typeof page.totalCount === 'number') totalVideos = page.totalCount;
-        videoCursorRef.current = page.endCursor || null;
-        videoHasNextRef.current = Boolean(page.hasNextPage);
+      try {
+        let allNew = [];
+        let totalPhotos = 0;
+        let totalVideos = 0;
 
-        const batch = (page.assets || []).map((a) => ({
-          ...a,
-          mediaType: VIDEO_MEDIA_TYPE,
-        }));
-        const fresh = batch.filter((a) => !seenIdsRef.current.has(a.id));
-        fresh.forEach((a) => seenIdsRef.current.add(a.id));
-        allNew = [...allNew, ...fresh];
-      }
-
-      if (allNew.length > 0) {
-        setAssetMap((prev) => {
-          const next = { ...prev };
-          allNew.forEach((a) => {
-            next[a.id] = a;
+        let loops = 0;
+        while (photoHasNextRef.current && loops < maxPhotoPages) {
+          loops += 1;
+          const page = await getAssetsAsync({
+            mediaType: PHOTO_MEDIA_TYPE,
+            first: FETCH_PAGE_SIZE,
+            after: photoCursorRef.current || undefined,
           });
-          return next;
-        });
-        setAllGalleryAssets((prev) => {
-          const merged = [...prev, ...allNew];
-          if (!photoHasNextRef.current && !videoHasNextRef.current) {
-            setTotalGalleryCount(merged.length);
-          } else {
-            setTotalGalleryCount(
-              Math.max(merged.length, totalPhotos + totalVideos)
-            );
-          }
-          return merged;
-        });
-      } else if (!photoHasNextRef.current && !videoHasNextRef.current) {
-        setTotalGalleryCount(seenIdsRef.current.size);
+          if (typeof page.totalCount === 'number') totalPhotos = page.totalCount;
+          photoCursorRef.current = page.endCursor || null;
+          photoHasNextRef.current = Boolean(page.hasNextPage);
+
+          const batch = (page.assets || []).map((a) => ({
+            ...a,
+            mediaType: a.mediaType || PHOTO_MEDIA_TYPE,
+          }));
+          const fresh = batch.filter((a) => !seenIdsRef.current.has(a.id));
+          fresh.forEach((a) => seenIdsRef.current.add(a.id));
+          allNew = [...allNew, ...fresh];
+        }
+
+        loops = 0;
+        while (videoHasNextRef.current && loops < maxVideoPages) {
+          loops += 1;
+          const page = await getAssetsAsync({
+            mediaType: VIDEO_MEDIA_TYPE,
+            first: FETCH_PAGE_SIZE,
+            after: videoCursorRef.current || undefined,
+          });
+          if (typeof page.totalCount === 'number') totalVideos = page.totalCount;
+          videoCursorRef.current = page.endCursor || null;
+          videoHasNextRef.current = Boolean(page.hasNextPage);
+
+          const batch = (page.assets || []).map((a) => ({
+            ...a,
+            mediaType: VIDEO_MEDIA_TYPE,
+          }));
+          const fresh = batch.filter((a) => !seenIdsRef.current.has(a.id));
+          fresh.forEach((a) => seenIdsRef.current.add(a.id));
+          allNew = [...allNew, ...fresh];
+        }
+
+        if (allNew.length > 0) {
+          setAssetMap((prev) => {
+            const next = { ...prev };
+            allNew.forEach((a) => {
+              next[a.id] = a;
+            });
+            return next;
+          });
+          setAllGalleryAssets((prev) => {
+            const merged = [...prev, ...allNew];
+            if (!photoHasNextRef.current && !videoHasNextRef.current) {
+              setTotalGalleryCount(merged.length);
+            } else {
+              setTotalGalleryCount(
+                Math.max(merged.length, totalPhotos + totalVideos)
+              );
+            }
+            return merged;
+          });
+        } else if (!photoHasNextRef.current && !videoHasNextRef.current) {
+          setTotalGalleryCount(seenIdsRef.current.size);
+        }
+      } catch (e) {
+        Alert.alert('Eroare galerie', e?.message || String(e));
+      } finally {
+        isFetchingRef.current = false;
+        if (showSpinner) setLoadingMore(false);
       }
-    } catch (e) {
-      Alert.alert('Eroare galerie', e?.message || String(e));
-    } finally {
-      isFetchingRef.current = false;
-      if (showSpinner) setLoadingMore(false);
-    }
-  }, []);
+    },
+    []
+  );
+
+  const fetchAllRemainingPhotos = useCallback(
+    async (showSpinner = true) => {
+      await fetchGalleryChunk({
+        maxPhotoPages: 250,
+        maxVideoPages: 250,
+        showSpinner,
+      });
+    },
+    [fetchGalleryChunk]
+  );
 
   const handleRefreshGallery = useCallback(async () => {
     if (isFetchingRef.current) return;
@@ -521,8 +684,12 @@ export default function App() {
     setAssetMap({});
     setTotalGalleryCount(0);
     setIndex(0);
-    await fetchAllRemainingPhotos(true);
-  }, [fetchAllRemainingPhotos, notifyHaptic]);
+    await fetchGalleryChunk({
+      maxPhotoPages: INITIAL_PHOTO_PAGES,
+      maxVideoPages: INITIAL_VIDEO_PAGES,
+      showSpinner: true,
+    });
+  }, [fetchGalleryChunk, notifyHaptic]);
 
   const initGallery = useCallback(
     async (resetStorage = false) => {
@@ -531,9 +698,20 @@ export default function App() {
         let saved = {};
         if (resetStorage) {
           await AsyncStorage.removeItem(STORAGE_KEY);
+          await AsyncStorage.removeItem(SIZE_CACHE_KEY);
+          sizeCacheRef.current = {};
+          setSizeCache({});
         } else {
-          const savedRaw = await AsyncStorage.getItem(STORAGE_KEY);
+          const [savedRaw, sizeRaw] = await Promise.all([
+            AsyncStorage.getItem(STORAGE_KEY),
+            AsyncStorage.getItem(SIZE_CACHE_KEY),
+          ]);
           saved = savedRaw ? JSON.parse(savedRaw) : {};
+          const parsedSizes = sizeRaw ? JSON.parse(sizeRaw) : {};
+          if (parsedSizes && typeof parsedSizes === 'object') {
+            sizeCacheRef.current = parsedSizes;
+            setSizeCache(parsedSizes);
+          }
         }
 
         const initMap = {};
@@ -572,6 +750,15 @@ export default function App() {
             : true;
         const newestInit =
           typeof saved.newestFirst === 'boolean' ? saved.newestFirst : true;
+        const photoFrameInit =
+          typeof saved.showPhotoFrameEnabled === 'boolean'
+            ? saved.showPhotoFrameEnabled
+            : true;
+        const workBtnInit =
+          typeof saved.showWorkButtonEnabled === 'boolean'
+            ? saved.showWorkButtonEnabled
+            : true;
+        const progressBarInit = Boolean(saved.showProgressBarEnabled);
 
         latestStateRef.current = {
           decisionsMap: initMap,
@@ -582,6 +769,9 @@ export default function App() {
           hapticsEnabled: hapticsInit,
           confirmDeleteEnabled: confirmDelInit,
           newestFirst: newestInit,
+          showPhotoFrameEnabled: photoFrameInit,
+          showWorkButtonEnabled: workBtnInit,
+          showProgressBarEnabled: progressBarInit,
         };
         seenIdsRef.current = new Set();
         photoCursorRef.current = null;
@@ -598,6 +788,9 @@ export default function App() {
         setHapticsEnabled(hapticsInit);
         setConfirmDeleteEnabled(confirmDelInit);
         setNewestFirst(newestInit);
+        setShowPhotoFrameEnabled(photoFrameInit);
+        setShowWorkButtonEnabled(workBtnInit);
+        setShowProgressBarEnabled(progressBarInit);
         setHistory([]);
         setSessionSortedCount(0);
         setAllGalleryAssets([]);
@@ -610,14 +803,18 @@ export default function App() {
         setGridModalVisible(false);
         setFullscreenAsset(null);
 
-        await fetchAllRemainingPhotos(false);
+        await fetchGalleryChunk({
+          maxPhotoPages: INITIAL_PHOTO_PAGES,
+          maxVideoPages: INITIAL_VIDEO_PAGES,
+          showSpinner: false,
+        });
       } catch (e) {
         Alert.alert('Eroare galerie', e?.message || String(e));
       } finally {
         setLoading(false);
       }
     },
-    [fetchAllRemainingPhotos]
+    [fetchGalleryChunk]
   );
 
   useEffect(() => {
@@ -675,6 +872,39 @@ export default function App() {
     return mediaFilteredAssets.filter((item) => !decisionsMap[item.id]);
   }, [mediaFilteredAssets, hideSorted, decisionsMap]);
 
+  const { largeFilesAssets, largeFilesSizeLabel } = useMemo(() => {
+    const base = hideSorted
+      ? orderedAssets.filter((item) => !decisionsMap[item.id])
+      : orderedAssets;
+
+    const heavy = [];
+    let totalBytes = 0;
+
+    base.forEach((item) => {
+      const est = estimateAssetBytes(item, sizeCache);
+      if (est >= LARGE_FILE_THRESHOLD_BYTES) {
+        heavy.push({ item, est });
+        totalBytes += est;
+      }
+    });
+
+    heavy.sort((a, b) => b.est - a.est);
+
+    return {
+      largeFilesAssets: heavy.map((entry) => entry.item),
+      largeFilesSizeLabel: formatTotalBytes(totalBytes),
+    };
+  }, [orderedAssets, hideSorted, decisionsMap, sizeCache]);
+
+  const trashEstimatedBytes = useMemo(() => {
+    let total = 0;
+    trashIds.forEach((id) => {
+      const asset = assetMap[id];
+      if (asset) total += estimateAssetBytes(asset, sizeCache);
+    });
+    return total;
+  }, [trashIds, assetMap, sizeCache]);
+
   const last24hAssets = useMemo(
     () => browsableAssets.filter((item) => isWithinLast24Hours(item.creationTime)),
     [browsableAssets]
@@ -729,6 +959,9 @@ export default function App() {
   ]);
 
   const queue = useMemo(() => {
+    if (selectedFilter === 'LARGE_FILES') {
+      return largeFilesAssets;
+    }
     if (selectedFilter === 'VIDEOS') {
       return browsableAssets;
     }
@@ -769,6 +1002,7 @@ export default function App() {
   }, [
     mediaFilteredAssets,
     browsableAssets,
+    largeFilesAssets,
     decisionsMap,
     last24hAssets,
     screenshotsAssets,
@@ -861,7 +1095,11 @@ export default function App() {
         remainingInQueue <= 15 &&
         hasNextPage
       ) {
-        fetchAllRemainingPhotos(false);
+        fetchGalleryChunk({
+          maxPhotoPages: BACKGROUND_CHUNK_PAGES,
+          maxVideoPages: Math.max(2, Math.floor(BACKGROUND_CHUNK_PAGES / 2)),
+          showSpinner: false,
+        });
       }
     }, PREFETCH_DEBOUNCE_MS);
 
@@ -878,7 +1116,7 @@ export default function App() {
     index,
     permission?.granted,
     loading,
-    fetchAllRemainingPhotos,
+    fetchGalleryChunk,
     hasNextPage,
   ]);
 
@@ -963,6 +1201,9 @@ export default function App() {
       hapticsEnabled,
       confirmDeleteEnabled,
       newestFirst,
+      showPhotoFrameEnabled,
+      showWorkButtonEnabled,
+      showProgressBarEnabled,
       true
     );
   }, [
@@ -978,6 +1219,9 @@ export default function App() {
     hapticsEnabled,
     confirmDeleteEnabled,
     newestFirst,
+    showPhotoFrameEnabled,
+    showWorkButtonEnabled,
+    showProgressBarEnabled,
     notifyHaptic,
   ]);
 
@@ -1027,6 +1271,9 @@ export default function App() {
         hapticsEnabled,
         confirmDeleteEnabled,
         newestFirst,
+        showPhotoFrameEnabled,
+        showWorkButtonEnabled,
+        showProgressBarEnabled,
         false
       );
     },
@@ -1046,6 +1293,9 @@ export default function App() {
       hapticsEnabled,
       confirmDeleteEnabled,
       newestFirst,
+      showPhotoFrameEnabled,
+      showWorkButtonEnabled,
+      showProgressBarEnabled,
     ]
   );
 
@@ -1068,6 +1318,9 @@ export default function App() {
         hapticsEnabled,
         confirmDeleteEnabled,
         newestFirst,
+        showPhotoFrameEnabled,
+        showWorkButtonEnabled,
+        showProgressBarEnabled,
         false
       );
     },
@@ -1080,6 +1333,9 @@ export default function App() {
       hapticsEnabled,
       confirmDeleteEnabled,
       newestFirst,
+      showPhotoFrameEnabled,
+      showWorkButtonEnabled,
+      showProgressBarEnabled,
       schedulePersist,
       notifyHaptic,
     ]
@@ -1136,6 +1392,9 @@ export default function App() {
       hapticsEnabled,
       confirmDeleteEnabled,
       newestFirst,
+      showPhotoFrameEnabled,
+      showWorkButtonEnabled,
+      showProgressBarEnabled,
       true
     );
   }, [
@@ -1152,6 +1411,9 @@ export default function App() {
     hapticsEnabled,
     confirmDeleteEnabled,
     newestFirst,
+    showPhotoFrameEnabled,
+    showWorkButtonEnabled,
+    showProgressBarEnabled,
     notifyHaptic,
   ]);
 
@@ -1174,6 +1436,9 @@ export default function App() {
         hapticsEnabled,
         confirmDeleteEnabled,
         newestFirst,
+        showPhotoFrameEnabled,
+        showWorkButtonEnabled,
+        showProgressBarEnabled,
         true
       );
     },
@@ -1188,6 +1453,9 @@ export default function App() {
       hapticsEnabled,
       confirmDeleteEnabled,
       newestFirst,
+      showPhotoFrameEnabled,
+      showWorkButtonEnabled,
+      showProgressBarEnabled,
       notifyHaptic,
     ]
   );
@@ -1239,6 +1507,9 @@ export default function App() {
           hapticsEnabled,
           confirmDeleteEnabled,
           newestFirst,
+          showPhotoFrameEnabled,
+          showWorkButtonEnabled,
+          showProgressBarEnabled,
           true
         );
         Alert.alert('Gata', 'Elementele selectate au fost șterse din galerie.');
@@ -1259,6 +1530,9 @@ export default function App() {
     hapticsEnabled,
     confirmDeleteEnabled,
     newestFirst,
+    showPhotoFrameEnabled,
+    showWorkButtonEnabled,
+    showProgressBarEnabled,
     schedulePersist,
     notifyHaptic,
   ]);
@@ -1270,9 +1544,10 @@ export default function App() {
       return;
     }
 
+    const freedLabel = formatTotalBytes(trashEstimatedBytes);
     Alert.alert(
       `Ștergi definitiv ${trashIds.length} elemente?`,
-      'Vor fi eliminate din galeria telefonului.',
+      `Vor fi eliminate din galeria telefonului (~${freedLabel} eliberați).`,
       [
         { text: 'Anulează', style: 'cancel' },
         {
@@ -1282,7 +1557,7 @@ export default function App() {
         },
       ]
     );
-  }, [trashIds.length, confirmDeleteEnabled, executeBatchDelete]);
+  }, [trashIds.length, trashEstimatedBytes, confirmDeleteEnabled, executeBatchDelete]);
 
   const handleConfirmReset = () => {
     Alert.alert(
@@ -1300,6 +1575,7 @@ export default function App() {
   };
 
   const activeFilterLabel = useMemo(() => {
+    if (selectedFilter === 'LARGE_FILES') return 'Fișiere mari';
     if (selectedFilter === 'VIDEOS') return 'Doar videouri';
     if (selectedFilter === 'MEMORIES') return 'Amintiri';
     if (selectedFilter === 'WORK') return 'Muncă / Foi';
@@ -1377,6 +1653,7 @@ export default function App() {
           hideSorted={hideSorted}
           videoMode={videoMode}
           videosCount={videosCount}
+          largeFilesSizeLabel={largeFilesSizeLabel}
           keptCount={keptIds.length}
           favCount={favIds.length}
           trashCount={trashIds.length}
@@ -1409,11 +1686,17 @@ export default function App() {
           currentDecisionTag={currentDecisionTag}
           isCurrentAssetFavorite={isCurrentAssetFavorite}
           swipeActionEnabled={swipeActionEnabled}
+          showPhotoFrameEnabled={showPhotoFrameEnabled}
+          showWorkButtonEnabled={showWorkButtonEnabled}
+          showProgressBarEnabled={showProgressBarEnabled}
           hapticsEnabled={hapticsEnabled}
           trashCount={trashIds.length}
           canUndo={history.length > 0}
           loadingMore={loadingMore}
-          onBackToMenu={() => setScreen('menu')}
+          onBackToMenu={() => {
+            flushStorage();
+            setScreen('menu');
+          }}
           onOpenGrid={() => {
             flushStorage();
             notifyHaptic('light');
@@ -1437,6 +1720,7 @@ export default function App() {
           onCommitDecision={handleCommitDecision}
           onToggleFavorite={handleToggleFavorite}
           onNavigateStep={handleNavigateStep}
+          onAssetSizeResolved={handleAssetSizeResolved}
           onUndo={handleUndo}
         />
       )}
@@ -1479,6 +1763,9 @@ export default function App() {
           hapticsEnabled={hapticsEnabled}
           confirmDeleteEnabled={confirmDeleteEnabled}
           newestFirst={newestFirst}
+          showPhotoFrameEnabled={showPhotoFrameEnabled}
+          showWorkButtonEnabled={showWorkButtonEnabled}
+          showProgressBarEnabled={showProgressBarEnabled}
           onToggleThemeMode={handleToggleThemeMode}
           onToggleHideSorted={handleToggleHideSorted}
           onToggleSwipeAction={handleToggleSwipeMode}
@@ -1486,6 +1773,9 @@ export default function App() {
           onToggleHaptics={handleToggleHaptics}
           onToggleConfirmDelete={handleToggleConfirmDelete}
           onToggleNewestFirst={handleToggleNewestFirst}
+          onToggleShowPhotoFrame={handleToggleShowPhotoFrame}
+          onToggleShowWorkButton={handleToggleShowWorkButton}
+          onToggleShowProgressBar={handleToggleShowProgressBar}
           onExportJson={exportProgressJson}
           onImportJson={importProgressJson}
           onResetPress={handleConfirmReset}

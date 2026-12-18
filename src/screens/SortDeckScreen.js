@@ -36,8 +36,9 @@ import {
 import { triggerHaptic } from '../utils/haptics';
 
 const BATCH_DELETE_MILESTONE = 25;
-const PREFETCH_AHEAD = 3;
-const PREFETCH_BEHIND = 2;
+const PREFETCH_AHEAD = 2;
+const PREFETCH_BEHIND = 1;
+const MAX_PREFETCH_CACHE = 80;
 
 function formatAssetMeta(asset) {
   if (!asset) return '';
@@ -62,34 +63,132 @@ function formatAssetMeta(asset) {
   return parts.join(' · ');
 }
 
+function computeFittedFrame(asset, maxW, maxH) {
+  const safeW = Math.max(Math.floor(maxW || SCREEN_WIDTH), 1);
+  const safeH = Math.max(Math.floor(maxH || 400), 1);
+  const aw = asset?.width || 0;
+  const ah = asset?.height || 0;
+
+  if (!aw || !ah) {
+    return { width: safeW, height: safeH };
+  }
+
+  const ratio = aw / ah;
+  const boxRatio = safeW / safeH;
+
+  if (ratio > boxRatio) {
+    return {
+      width: safeW,
+      height: Math.max(Math.floor(safeW / ratio), 1),
+    };
+  }
+  return {
+    width: Math.max(Math.floor(safeH * ratio), 1),
+    height: safeH,
+  };
+}
+
 function getEdgeColorForAction(decision, isFavToggle = false) {
-  if (isFavToggle) return '#3B82F6';
+  if (isFavToggle || decision === 'fav') return '#FACC15';
   if (decision === 'trash') return '#EF4444';
   if (decision === 'work') return '#F59E0B';
   return '#22C55E';
 }
 
-function DeckVideoPage({ uri, style }) {
-  const player = useVideoPlayer(uri || null, (p) => {
+function DeckVideoPage({ asset, isActive, style, onAssetSizeResolved }) {
+  const [resolvedUri, setResolvedUri] = useState(null);
+  const [loadError, setLoadError] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoadError(false);
+
+    if (!asset?.id || !isActive) {
+      setResolvedUri(null);
+      return undefined;
+    }
+
+    const fallbackUri =
+      asset.uri && !asset.uri.startsWith('ph://') ? asset.uri : null;
+    setResolvedUri(fallbackUri);
+
+    (async () => {
+      try {
+        const info = await getAssetInfoAsync(asset.id);
+        if (cancelled) return;
+        const bestUri = info?.localUri || info?.uri || asset.uri || null;
+        if (bestUri) {
+          setResolvedUri(bestUri);
+        }
+        const fSize = info?.fileSize || info?.size || 0;
+        if (fSize > 0 && typeof onAssetSizeResolved === 'function') {
+          onAssetSizeResolved(asset.id, fSize);
+        }
+      } catch {
+        if (!cancelled && asset.uri) setResolvedUri(asset.uri);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [asset?.id, asset?.uri, isActive, onAssetSizeResolved]);
+
+  const activeSource = isActive ? resolvedUri : null;
+
+  const player = useVideoPlayer(activeSource, (p) => {
     p.loop = true;
-    p.muted = true;
+    p.muted = false;
   });
 
   useEffect(() => {
-    try {
-      if (!uri) {
-        player.pause();
-        return;
-      }
-      player.muted = true;
-      player.loop = true;
-      player.play();
-    } catch {
-      // Ignorăm
-    }
-  }, [uri, player]);
+    if (!player) return undefined;
 
-  if (!uri) return null;
+    try {
+      if (isActive && resolvedUri) {
+        player.muted = false;
+        player.loop = true;
+        if (!player.playing) {
+          player.play();
+        }
+      } else {
+        player.muted = true;
+        player.pause();
+      }
+    } catch {
+      setLoadError(true);
+    }
+
+    return () => {
+      try {
+        player.muted = true;
+        player.pause();
+      } catch {
+        // Ignorăm la unmount
+      }
+    };
+  }, [isActive, resolvedUri, player]);
+
+  if (!isActive || !resolvedUri) {
+    return (
+      <Image
+        source={asset?.uri ? { uri: asset.uri } : null}
+        style={style}
+        contentFit="contain"
+        cachePolicy="memory-disk"
+        transition={0}
+      />
+    );
+  }
+
+  if (loadError) {
+    return (
+      <View style={[style, styles.videoPlaceholder]}>
+        <Ionicons name="alert-circle-outline" size={28} color="#F59E0B" />
+        <Text style={styles.videoErrorText}>Video indisponibil local</Text>
+      </View>
+    );
+  }
 
   return (
     <VideoView
@@ -104,21 +203,62 @@ function DeckVideoPage({ uri, style }) {
 
 const CarouselPageItem = React.memo(function CarouselPageItem({
   item,
+  isActive,
   pageWidth,
+  pageHeight,
   frameBorderCol,
+  showPhotoFrameEnabled,
   bg,
   canGoPrev,
   canGoNext,
   onStepPrev,
   onStepNext,
+  onDoubleTapCenter,
+  onAssetSizeResolved,
 }) {
   const source = useMemo(() => (item?.uri ? { uri: item.uri } : null), [item?.uri]);
+  const fitted = useMemo(
+    () => computeFittedFrame(item, pageWidth, pageHeight),
+    [item, pageWidth, pageHeight]
+  );
+
+  const centerDoubleTap = useMemo(
+    () =>
+      Gesture.Tap()
+        .numberOfTaps(2)
+        .maxDuration(250)
+        .enabled(Boolean(item) && item?.mediaType !== 'video')
+        .onEnd((_event, success) => {
+          if (success) {
+            runOnJS(onDoubleTapCenter)();
+          }
+        }),
+    [item, onDoubleTapCenter]
+  );
+
+  const isVideoItem = item?.mediaType === 'video';
 
   return (
     <View style={[styles.carouselPage, { width: pageWidth, backgroundColor: bg }]}>
-      <View style={[styles.photoFrame, { borderColor: frameBorderCol, backgroundColor: bg }]}>
-        {item?.mediaType === 'video' && item?.uri ? (
-          <DeckVideoPage uri={item.uri} style={styles.photo} />
+      <View
+        style={[
+          styles.photoFrame,
+          {
+            width: fitted.width,
+            height: fitted.height,
+            borderWidth: showPhotoFrameEnabled ? 1 : 0,
+            borderColor: showPhotoFrameEnabled ? frameBorderCol : 'transparent',
+            backgroundColor: bg,
+          },
+        ]}
+      >
+        {isVideoItem ? (
+          <DeckVideoPage
+            asset={item}
+            isActive={isActive}
+            style={styles.photo}
+            onAssetSizeResolved={onAssetSizeResolved}
+          />
         ) : (
           <Image
             source={source}
@@ -130,7 +270,9 @@ const CarouselPageItem = React.memo(function CarouselPageItem({
             transition={0}
           />
         )}
+      </View>
 
+      {!isVideoItem ? (
         <View pointerEvents="box-none" style={styles.sideTapLayer}>
           <TouchableOpacity
             activeOpacity={1}
@@ -138,7 +280,9 @@ const CarouselPageItem = React.memo(function CarouselPageItem({
             onPress={onStepPrev}
             style={styles.sideTapZone}
           />
-          <View pointerEvents="none" style={styles.centerSpacer} />
+          <GestureDetector gesture={centerDoubleTap}>
+            <View style={styles.centerDoubleTapZone} />
+          </GestureDetector>
           <TouchableOpacity
             activeOpacity={1}
             disabled={!canGoNext}
@@ -146,14 +290,13 @@ const CarouselPageItem = React.memo(function CarouselPageItem({
             style={styles.sideTapZone}
           />
         </View>
-      </View>
+      ) : null}
     </View>
   );
 });
 
 export default function SortDeckScreen({
   themeMode = 'amoled',
-  activeFilterLabel,
   queue = [],
   currentAsset,
   index,
@@ -162,6 +305,9 @@ export default function SortDeckScreen({
   currentDecisionTag,
   isCurrentAssetFavorite = false,
   swipeActionEnabled,
+  showPhotoFrameEnabled = true,
+  showWorkButtonEnabled = true,
+  showProgressBarEnabled = false,
   hapticsEnabled = true,
   trashCount,
   canUndo,
@@ -176,24 +322,28 @@ export default function SortDeckScreen({
   onCommitDecision,
   onToggleFavorite,
   onNavigateStep,
+  onAssetSizeResolved,
   onUndo,
 }) {
   const isWhite = themeMode === 'white';
   const bg = isWhite ? '#FFFFFF' : '#000000';
   const panelBg = isWhite ? '#F3F4F6' : '#0A0A0A';
   const borderCol = isWhite ? '#D1D5DB' : '#262626';
-  const frameBorderCol = isWhite ? '#CBD5E1' : '#2A2A2A';
+  const frameBorderCol = isWhite ? '#9CA3AF' : '#3F3F46';
   const textMain = isWhite ? '#000000' : '#FFFFFF';
   const textSub = isWhite ? '#4B5563' : '#A3A3A3';
 
-  const [pageWidth, setPageWidth] = useState(SCREEN_WIDTH);
+  const [viewportSize, setViewportSize] = useState({
+    width: SCREEN_WIDTH,
+    height: 460,
+  });
   const [inspectVisible, setInspectVisible] = useState(false);
   const [sharing, setSharing] = useState(false);
   const [edgeFlashColor, setEdgeFlashColor] = useState('#22C55E');
 
   const flatListRef = useRef(null);
   const hapticArmedRef = useRef(false);
-  const prefetchedUrisRef = useRef(new Set());
+  const prefetchedMapRef = useRef(new Map());
   const currentAssetRef = useRef(currentAsset);
   currentAssetRef.current = currentAsset;
   const lastScrolledIndexRef = useRef(index);
@@ -208,6 +358,10 @@ export default function SortDeckScreen({
   const canGoPrev = index > 0;
   const canGoNext = index + 1 < totalInQueue;
   const assetMeta = useMemo(() => formatAssetMeta(currentAsset), [currentAsset]);
+  const progressPct =
+    totalInQueue > 0
+      ? Math.min(Math.max(((index + 1) / totalInQueue) * 100, 0), 100)
+      : 0;
 
   useEffect(() => {
     if (!Array.isArray(queue) || queue.length === 0) return;
@@ -218,19 +372,17 @@ export default function SortDeckScreen({
       if (i === index) continue;
       const item = queue[i];
       if (!item || item.mediaType === 'video' || !item.uri) continue;
-      if (prefetchedUrisRef.current.has(item.uri)) continue;
+      if (prefetchedMapRef.current.has(item.uri)) continue;
 
-      prefetchedUrisRef.current.add(item.uri);
-      if (prefetchedUrisRef.current.size > 160) {
-        prefetchedUrisRef.current.clear();
-        prefetchedUrisRef.current.add(item.uri);
+      prefetchedMapRef.current.set(item.uri, true);
+      if (prefetchedMapRef.current.size > MAX_PREFETCH_CACHE) {
+        const oldestKey = prefetchedMapRef.current.keys().next().value;
+        if (oldestKey) prefetchedMapRef.current.delete(oldestKey);
       }
 
       Promise.resolve(
         Image.prefetch(item.uri, { cachePolicy: 'memory-disk' })
-      ).catch(() => {
-        // Ignorăm erorile de preîncărcare
-      });
+      ).catch(() => {});
     }
   }, [queue, index]);
 
@@ -261,14 +413,10 @@ export default function SortDeckScreen({
   const showActionConfirmation = useCallback(
     (decision, isFavToggle = false) => {
       setEdgeFlashColor(getEdgeColorForAction(decision, isFavToggle));
-      if (decision === 'trash') {
-        emitHaptic('medium');
-      } else {
-        emitHaptic('light');
-      }
+      emitHaptic(decision === 'trash' ? 'medium' : 'light');
       edgeFlashOpacity.value = withSequence(
-        withTiming(0.55, { duration: 80 }),
-        withTiming(0, { duration: 240 })
+        withTiming(0.75, { duration: 90 }),
+        withTiming(0, { duration: 260 })
       );
     },
     [emitHaptic, edgeFlashOpacity]
@@ -292,7 +440,7 @@ export default function SortDeckScreen({
   const finishDecision = useCallback(
     (decision) => {
       const normalized = decision === 'keep' ? 'memory' : decision;
-      showActionConfirmation(normalized, false);
+      showActionConfirmation(normalized, normalized === 'fav');
       onCommitDecision(normalized);
     },
     [onCommitDecision, showActionConfirmation]
@@ -334,11 +482,7 @@ export default function SortDeckScreen({
       hapticArmedRef.current = false;
     })
     .onUpdate((event) => {
-      if (event.translationY < 0) {
-        translateY.value = event.translationY * 0.35;
-      } else {
-        translateY.value = 0;
-      }
+      translateY.value = event.translationY < 0 ? event.translationY * 0.35 : 0;
       runOnJS(handleUpThresholdCheck)(event.translationY);
     })
     .onEnd((event) => {
@@ -439,7 +583,7 @@ export default function SortDeckScreen({
   const handleMomentumScrollEnd = useCallback(
     (e) => {
       const offsetX = e?.nativeEvent?.contentOffset?.x ?? 0;
-      const safeW = Math.max(pageWidth || SCREEN_WIDTH, 1);
+      const safeW = Math.max(viewportSize.width || SCREEN_WIDTH, 1);
       const nextIdx = Math.min(
         Math.max(Math.round(offsetX / safeW), 0),
         Math.max(queue.length - 1, 0)
@@ -452,36 +596,69 @@ export default function SortDeckScreen({
         onNavigateStep(delta);
       }
     },
-    [pageWidth, queue.length, onNavigateStep]
+    [viewportSize.width, queue.length, onNavigateStep]
   );
 
   const getItemLayout = useCallback(
     (_, idx) => ({
-      length: pageWidth,
-      offset: pageWidth * idx,
+      length: viewportSize.width,
+      offset: viewportSize.width * idx,
       index: idx,
     }),
-    [pageWidth]
+    [viewportSize.width]
   );
 
   const renderPageItem = useCallback(
-    ({ item }) => (
+    ({ item, index: itemIdx }) => (
       <CarouselPageItem
         item={item}
-        pageWidth={pageWidth}
+        isActive={itemIdx === index}
+        pageWidth={viewportSize.width}
+        pageHeight={viewportSize.height}
         frameBorderCol={frameBorderCol}
+        showPhotoFrameEnabled={showPhotoFrameEnabled}
         bg={bg}
         canGoPrev={canGoPrev}
         canGoNext={canGoNext}
         onStepPrev={handleStepPrev}
         onStepNext={handleStepNext}
+        onDoubleTapCenter={openCurrentAssetFullscreen}
+        onAssetSizeResolved={onAssetSizeResolved}
       />
     ),
-    [pageWidth, frameBorderCol, bg, canGoPrev, canGoNext, handleStepPrev, handleStepNext]
+    [
+      index,
+      viewportSize.width,
+      viewportSize.height,
+      frameBorderCol,
+      showPhotoFrameEnabled,
+      bg,
+      canGoPrev,
+      canGoNext,
+      handleStepPrev,
+      handleStepNext,
+      openCurrentAssetFullscreen,
+      onAssetSizeResolved,
+    ]
   );
 
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: bg }]}>
+      <Animated.View
+        pointerEvents="none"
+        style={[
+          styles.appEdgeFlashOverlay,
+          { borderColor: edgeFlashColor },
+          edgeFlashStyle,
+        ]}
+      />
+
+      {showProgressBarEnabled ? (
+        <View style={[styles.progressTrack, { backgroundColor: borderCol }]}>
+          <View style={[styles.progressFill, { width: `${progressPct}%` }]} />
+        </View>
+      ) : null}
+
       <View style={styles.topBar}>
         <TouchableOpacity
           style={[styles.iconTopBtn, { backgroundColor: panelBg, borderColor: borderCol }]}
@@ -535,10 +712,7 @@ export default function SortDeckScreen({
 
       <View style={styles.statsStrip}>
         <Text style={[styles.statText, { color: textSub }]} numberOfLines={1}>
-          {sessionSortedCount} ·{' '}
-          {isCurrentAssetFavorite
-            ? '★'
-            : currentDecisionTag || '—'}
+          {sessionSortedCount} · {isCurrentAssetFavorite ? '★' : currentDecisionTag || '—'}
         </Text>
 
         <View pointerEvents="box-none" style={styles.centerActionSlot}>
@@ -580,15 +754,22 @@ export default function SortDeckScreen({
       <View
         style={styles.deckCenterArea}
         onLayout={(e) => {
-          const w = e?.nativeEvent?.layout?.width;
-          if (w && w > 0 && Math.abs(w - pageWidth) > 1) {
-            setPageWidth(w);
+          const { width: w, height: h } = e?.nativeEvent?.layout || {};
+          if (
+            w &&
+            h &&
+            (Math.abs(w - viewportSize.width) > 1 ||
+              Math.abs(h - viewportSize.height) > 1)
+          ) {
+            setViewportSize({ width: w, height: h });
           }
         }}
       >
         {queue.length > 0 && currentAsset ? (
           <GestureDetector gesture={deckGestures}>
-            <Animated.View style={[styles.bufferViewport, { backgroundColor: bg }, animatedDeckStyle]}>
+            <Animated.View
+              style={[styles.bufferViewport, { backgroundColor: bg }, animatedDeckStyle]}
+            >
               <FlatList
                 ref={flatListRef}
                 data={queue}
@@ -597,29 +778,18 @@ export default function SortDeckScreen({
                 horizontal
                 pagingEnabled
                 showsHorizontalScrollIndicator={false}
-                initialNumToRender={2}
-                maxToRenderPerBatch={2}
-                windowSize={3}
+                initialNumToRender={1}
+                maxToRenderPerBatch={1}
+                windowSize={2}
+                removeClippedSubviews={Platform.OS === 'android'}
                 getItemLayout={getItemLayout}
                 onMomentumScrollEnd={handleMomentumScrollEnd}
                 onScrollToIndexFailed={() => {}}
               />
 
-              <Animated.View
-                pointerEvents="none"
-                style={[
-                  styles.edgeFlashOverlay,
-                  { borderColor: edgeFlashColor },
-                  edgeFlashStyle,
-                ]}
-              />
-
               {isVideo ? (
                 <View pointerEvents="none" style={styles.videoTag}>
-                  <Ionicons name="videocam" size={12} color="#FBBF24" />
-                  {assetMeta ? (
-                    <Text style={styles.videoTagText}>{assetMeta}</Text>
-                  ) : null}
+                  <Ionicons name="videocam" size={14} color="#FBBF24" />
                 </View>
               ) : null}
 
@@ -740,19 +910,21 @@ export default function SortDeckScreen({
             <Ionicons name="trash-outline" size={24} color="#FFF" />
           </TouchableOpacity>
 
-          <TouchableOpacity
-            activeOpacity={0.75}
-            style={[
-              styles.bigDecisionBtn,
-              styles.workBtn,
-              !currentAsset && styles.disabledBtn,
-            ]}
-            onPress={() => triggerButtonDecision('work')}
-            disabled={!currentAsset}
-            accessibilityLabel="Muncă"
-          >
-            <Ionicons name="briefcase-outline" size={24} color="#FFF" />
-          </TouchableOpacity>
+          {showWorkButtonEnabled ? (
+            <TouchableOpacity
+              activeOpacity={0.75}
+              style={[
+                styles.bigDecisionBtn,
+                styles.workBtn,
+                !currentAsset && styles.disabledBtn,
+              ]}
+              onPress={() => triggerButtonDecision('work')}
+              disabled={!currentAsset}
+              accessibilityLabel="Muncă"
+            >
+              <Ionicons name="briefcase-outline" size={24} color="#FFF" />
+            </TouchableOpacity>
+          ) : null}
 
           <TouchableOpacity
             activeOpacity={0.75}
@@ -774,20 +946,97 @@ export default function SortDeckScreen({
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, justifyContent: 'space-between' },
-  primaryBtn: { backgroundColor: '#5337AD', paddingHorizontal: 20, paddingVertical: 12, borderWidth: 1, borderColor: '#7C5DFA' },
-  topBar: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 12, paddingTop: 8, gap: 6 },
-  iconTopBtn: { width: 36, height: 32, alignItems: 'center', justifyContent: 'center', borderWidth: 1 },
-  counterBtn: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 10, height: 32, borderWidth: 1 },
+  container: { flex: 1, justifyContent: 'space-between', position: 'relative' },
+  appEdgeFlashOverlay: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    borderWidth: 3,
+    zIndex: 50,
+  },
+  progressTrack: {
+    height: 2,
+    width: '100%',
+    overflow: 'hidden',
+  },
+  progressFill: {
+    height: '100%',
+    backgroundColor: '#7C5DFA',
+  },
+  primaryBtn: {
+    backgroundColor: '#5337AD',
+    paddingHorizontal: 20,
+    paddingVertical: 12,
+    borderWidth: 1,
+    borderColor: '#7C5DFA',
+  },
+  topBar: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingHorizontal: 12,
+    paddingTop: 8,
+    gap: 6,
+  },
+  iconTopBtn: {
+    width: 36,
+    height: 32,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+  },
+  counterBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 10,
+    height: 32,
+    borderWidth: 1,
+  },
   topBadges: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   counter: { fontSize: 13, fontWeight: '700', letterSpacing: 0.5 },
-  trashBadge: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: '#991B1B', paddingHorizontal: 10, height: 32, borderWidth: 1, borderColor: '#DC2626' },
+  trashBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: '#991B1B',
+    paddingHorizontal: 10,
+    height: 32,
+    borderWidth: 1,
+    borderColor: '#DC2626',
+  },
   trashBadgeMilestone: { backgroundColor: '#DC2626', borderColor: '#FCA5A5' },
   trashBadgeText: { color: '#FFF', fontWeight: '800', fontSize: 12, letterSpacing: 0.4 },
-  statsStrip: { position: 'relative', flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 12, paddingTop: 6, paddingBottom: 4, minHeight: 34 },
+  statsStrip: {
+    position: 'relative',
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingHorizontal: 12,
+    paddingTop: 6,
+    paddingBottom: 4,
+    minHeight: 34,
+  },
   statText: { fontSize: 11, fontWeight: '600', letterSpacing: 0.3, zIndex: 1 },
-  centerActionSlot: { position: 'absolute', left: 0, right: 0, top: 6, bottom: 4, alignItems: 'center', justifyContent: 'center', zIndex: 2 },
-  fullscreenCenterBtn: { width: 42, height: 28, alignItems: 'center', justifyContent: 'center', borderWidth: 1 },
+  centerActionSlot: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    top: 6,
+    bottom: 4,
+    alignItems: 'center',
+    justifyContent: 'center',
+    zIndex: 2,
+  },
+  fullscreenCenterBtn: {
+    width: 42,
+    height: 28,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+  },
   quickControlsRow: { flexDirection: 'row', alignItems: 'center', gap: 6, zIndex: 3 },
   quickIconChip: { width: 30, height: 26, alignItems: 'center', justifyContent: 'center', borderWidth: 1 },
   deckCenterArea: { flex: 1, width: '100%', paddingHorizontal: 0, paddingVertical: 4 },
@@ -801,12 +1050,23 @@ const styles = StyleSheet.create({
     height: '100%',
     alignItems: 'center',
     justifyContent: 'center',
+    position: 'relative',
   },
   photoFrame: {
-    width: '100%',
-    height: '100%',
-    borderWidth: 1,
-    position: 'relative',
+    overflow: 'hidden',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  videoPlaceholder: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#0A0A0A',
+    gap: 8,
+  },
+  videoErrorText: {
+    color: '#F59E0B',
+    fontSize: 12,
+    fontWeight: '700',
   },
   sideTapLayer: {
     position: 'absolute',
@@ -821,7 +1081,7 @@ const styles = StyleSheet.create({
     width: '22%',
     height: '100%',
   },
-  centerSpacer: {
+  centerDoubleTapZone: {
     flex: 1,
     height: '100%',
   },
@@ -829,21 +1089,11 @@ const styles = StyleSheet.create({
     position: 'absolute',
     top: 10,
     left: 10,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
     backgroundColor: 'rgba(0, 0, 0, 0.85)',
     borderWidth: 1,
     borderColor: '#F59E0B',
-    paddingHorizontal: 8,
-    paddingVertical: 4,
+    padding: 6,
     zIndex: 12,
-  },
-  videoTagText: {
-    color: '#FBBF24',
-    fontSize: 10,
-    fontWeight: '800',
-    letterSpacing: 0.5,
   },
   inspectBar: {
     position: 'absolute',
@@ -857,24 +1107,26 @@ const styles = StyleSheet.create({
     zIndex: 12,
   },
   inspectText: { color: '#FFFFFF', fontSize: 12, fontWeight: '700', letterSpacing: 0.4 },
-  edgeFlashOverlay: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    borderWidth: 2,
-    zIndex: 15,
-  },
   emptyBox: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 20 },
   photo: { width: '100%', height: '100%' },
-  stamp: { position: 'absolute', top: 20, paddingHorizontal: 14, paddingVertical: 6, borderWidth: 2, zIndex: 12 },
+  stamp: {
+    position: 'absolute',
+    top: 20,
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+    borderWidth: 2,
+    zIndex: 12,
+  },
   favStamp: { alignSelf: 'center', top: 24, backgroundColor: '#111827', borderColor: '#FACC15' },
-  actionsWrap: { gap: 8, paddingHorizontal: 10, paddingBottom: Platform.OS === 'ios' ? 22 : 16 },
+  actionsWrap: {
+    gap: 8,
+    paddingHorizontal: 10,
+    paddingBottom: Platform.OS === 'ios' ? 28 : 18,
+  },
   utilityRow: { flexDirection: 'row', gap: 6 },
   utilBtn: { flex: 1, height: 38, alignItems: 'center', justifyContent: 'center', borderWidth: 1 },
   primaryDecisionsRow: { flexDirection: 'row', gap: 8 },
-  bigDecisionBtn: { flex: 1, height: 60, alignItems: 'center', justifyContent: 'center', borderWidth: 1.5 },
+  bigDecisionBtn: { flex: 1, height: 56, alignItems: 'center', justifyContent: 'center', borderWidth: 1.5 },
   deleteBtn: { backgroundColor: '#991B1B', borderColor: '#EF4444' },
   memoryBtn: { backgroundColor: '#166534', borderColor: '#22C55E' },
   workBtn: { backgroundColor: '#B45309', borderColor: '#F59E0B' },

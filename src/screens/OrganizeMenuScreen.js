@@ -16,6 +16,7 @@ export default function OrganizeMenuScreen({
   themeMode = 'amoled',
   videoMode = 'include',
   videosCount = 0,
+  largeFilesSizeLabel = '0 MB',
   trashCount = 0,
   memoriesCount = 0,
   workCount = 0,
@@ -176,6 +177,17 @@ export default function OrganizeMenuScreen({
             badgeBg: 'rgba(17, 24, 39, 0.12)',
             iconName: videoMode === 'exclude' ? 'image-outline' : 'albums-outline',
             onPress: () => onSelectFilter('ALL'),
+          })}
+
+          {renderRow({
+            key: 'LARGE_FILES',
+            title: 'Fișiere mari',
+            count: largeFilesSizeLabel,
+            rowBg: '#7F1D1D',
+            textColor: '#FFFFFF',
+            badgeBg: 'rgba(0, 0, 0, 0.28)',
+            iconName: 'server-outline',
+            onPress: () => onSelectFilter('LARGE_FILES'),
           })}
 
           {renderRow({

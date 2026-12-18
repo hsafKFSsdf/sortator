@@ -47,6 +47,9 @@ export default function SettingsModal({
   hapticsEnabled = true,
   confirmDeleteEnabled = true,
   newestFirst = true,
+  showPhotoFrameEnabled = true,
+  showWorkButtonEnabled = true,
+  showProgressBarEnabled = false,
   onToggleThemeMode,
   onToggleHideSorted,
   onToggleSwipeAction,
@@ -54,6 +57,9 @@ export default function SettingsModal({
   onToggleHaptics,
   onToggleConfirmDelete,
   onToggleNewestFirst,
+  onToggleShowPhotoFrame,
+  onToggleShowWorkButton,
+  onToggleShowProgressBar,
   onExportJson,
   onImportJson,
   onResetPress,
@@ -215,6 +221,45 @@ export default function SettingsModal({
             <Switch
               value={isWhite}
               onValueChange={(val) => onToggleThemeMode(val ? 'white' : 'amoled')}
+            />
+          </View>
+
+          <View style={[styles.row, { backgroundColor: surface, borderColor: border }]}>
+            <View style={styles.rowText}>
+              <Text style={[styles.rowTitle, { color: textMain }]}>Ramă gri pe poză</Text>
+              <Text style={[styles.rowDesc, { color: textSub }]}>
+                Afișează chenarul gri lipit de marginea pozei în deck
+              </Text>
+            </View>
+            <Switch
+              value={showPhotoFrameEnabled}
+              onValueChange={onToggleShowPhotoFrame}
+            />
+          </View>
+
+          <View style={[styles.row, { backgroundColor: surface, borderColor: border }]}>
+            <View style={styles.rowText}>
+              <Text style={[styles.rowTitle, { color: textMain }]}>Butonul „Muncă”</Text>
+              <Text style={[styles.rowDesc, { color: textSub }]}>
+                Oprit = doar Șterge și Amintire (plus butoanele extra)
+              </Text>
+            </View>
+            <Switch
+              value={showWorkButtonEnabled}
+              onValueChange={onToggleShowWorkButton}
+            />
+          </View>
+
+          <View style={[styles.row, { backgroundColor: surface, borderColor: border }]}>
+            <View style={styles.rowText}>
+              <Text style={[styles.rowTitle, { color: textMain }]}>Bară de progres</Text>
+              <Text style={[styles.rowDesc, { color: textSub }]}>
+                Afișează o bară subțire sus cu progresul din filtrul activ
+              </Text>
+            </View>
+            <Switch
+              value={showProgressBarEnabled}
+              onValueChange={onToggleShowProgressBar}
             />
           </View>
 
