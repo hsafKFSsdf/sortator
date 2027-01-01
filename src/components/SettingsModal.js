@@ -4,6 +4,7 @@ import {
   Clipboard,
   Image,
   Modal,
+  Platform,
   SafeAreaView,
   ScrollView,
   Share,
@@ -16,6 +17,7 @@ import {
 } from 'react-native';
 import Constants from 'expo-constants';
 import { Ionicons } from '@expo/vector-icons';
+import { t } from '../constants/i18n';
 
 const isExpoGo =
   Constants.appOwnership === 'expo' ||
@@ -31,16 +33,18 @@ if (!isExpoGo) {
 }
 
 const ICON_OPTIONS = [
-  { id: 'default', iconName: null, label: 'Implicit', source: require('../../assets/icon.png') },
-  { id: 'Dark', iconName: 'Dark', label: 'Dark', source: require('../../assets/icon-dark.png') },
-  { id: 'Beach', iconName: 'Beach', label: 'Beach', source: require('../../assets/icon-beach.png') },
-  { id: 'Retro', iconName: 'Retro', label: 'Retro', source: require('../../assets/icon-retro.png') },
-  { id: 'Snow', iconName: 'Snow', label: 'Zăpadă', source: require('../../assets/icon-snow.png') },
+  { id: 'default', iconName: null, labelKey: 'iconDefault', source: require('../../assets/icon.png') },
+  { id: 'Dark', iconName: 'Dark', labelKey: null, label: 'Dark', source: require('../../assets/icon-dark.png') },
+  { id: 'Beach', iconName: 'Beach', labelKey: null, label: 'Beach', source: require('../../assets/icon-beach.png') },
+  { id: 'Retro', iconName: 'Retro', labelKey: null, label: 'Retro', source: require('../../assets/icon-retro.png') },
+  { id: 'Snow', iconName: 'Snow', labelKey: 'iconSnow', source: require('../../assets/icon-snow.png') },
 ];
 
 export default function SettingsModal({
   visible,
   themeMode = 'amoled',
+  effectiveThemeMode = 'amoled',
+  language = 'ro',
   hideSorted,
   swipeActionEnabled,
   videoMode = 'include',
@@ -50,7 +54,8 @@ export default function SettingsModal({
   showPhotoFrameEnabled = true,
   showWorkButtonEnabled = true,
   showProgressBarEnabled = false,
-  onToggleThemeMode,
+  onChangeThemeMode,
+  onChangeLanguage,
   onToggleHideSorted,
   onToggleSwipeAction,
   onChangeVideoMode,
@@ -65,12 +70,14 @@ export default function SettingsModal({
   onResetPress,
   onClose,
 }) {
-  const isWhite = themeMode === 'white';
-  const bg = isWhite ? '#FFFFFF' : '#000000';
-  const surface = isWhite ? '#F3F4F6' : '#0A0A0A';
-  const border = isWhite ? '#D1D5DB' : '#262626';
+  const isWhite = effectiveThemeMode === 'white';
+  const isIos6 = effectiveThemeMode === 'ios6' || themeMode === 'ios6';
+
+  const bg = isWhite ? '#FFFFFF' : isIos6 ? '#3A3F47' : '#000000';
+  const surface = isWhite ? '#F3F4F6' : isIos6 ? '#2C323A' : '#0A0A0A';
+  const border = isWhite ? '#D1D5DB' : isIos6 ? '#55606E' : '#262626';
   const textMain = isWhite ? '#000000' : '#FFFFFF';
-  const textSub = isWhite ? '#4B5563' : '#A3A3A3';
+  const textSub = isWhite ? '#4B5563' : isIos6 ? '#C0C8D1' : '#A3A3A3';
 
   const [activeIcon, setActiveIcon] = useState('default');
   const [backupVisible, setBackupVisible] = useState(false);
@@ -104,8 +111,10 @@ export default function SettingsModal({
     try {
       if (!canChangeIcons) {
         Alert.alert(
-          'Indisponibil în Expo Go',
-          'Schimbarea iconiței funcționează doar într-un build nativ după prebuild.'
+          language === 'en' ? 'Unavailable in Expo Go' : 'Indisponibil în Expo Go',
+          language === 'en'
+            ? 'Changing the app icon only works in a native build after prebuild.'
+            : 'Schimbarea iconiței funcționează doar într-un build nativ după prebuild.'
         );
         return;
       }
@@ -117,7 +126,10 @@ export default function SettingsModal({
         setActiveIcon(option.iconName);
       }
     } catch (e) {
-      Alert.alert('Eroare iconiță', e?.message || String(e));
+      Alert.alert(
+        language === 'en' ? 'Icon error' : 'Eroare iconiță',
+        e?.message || String(e)
+      );
     }
   };
 
@@ -129,7 +141,12 @@ export default function SettingsModal({
 
   const handleCopyBackup = () => {
     Clipboard.setString(jsonDraft);
-    Alert.alert('Copiat', 'Backup-ul JSON a fost copiat în clipboard.');
+    Alert.alert(
+      language === 'en' ? 'Copied' : 'Copiat',
+      language === 'en'
+        ? 'JSON backup copied to clipboard.'
+        : 'Backup-ul JSON a fost copiat în clipboard.'
+    );
   };
 
   const handleShareBackup = async () => {
@@ -148,35 +165,137 @@ export default function SettingsModal({
     const res = onImportJson(jsonDraft);
     if (res?.ok) {
       setBackupVisible(false);
-      Alert.alert('Restaurat', 'Progresul a fost importat cu succes.');
+      Alert.alert(
+        language === 'en' ? 'Restored' : 'Restaurat',
+        language === 'en'
+          ? 'Progress imported successfully.'
+          : 'Progresul a fost importat cu succes.'
+      );
     } else {
-      Alert.alert('Eroare import', res?.error || 'JSON invalid.');
+      Alert.alert(
+        language === 'en' ? 'Import error' : 'Eroare import',
+        res?.error || (language === 'en' ? 'Invalid JSON.' : 'JSON invalid.')
+      );
     }
   };
+
+  const themeDesc =
+    themeMode === 'system'
+      ? language === 'en'
+        ? `Device theme (${isWhite ? 'White' : 'AMOLED'})`
+        : `Tema dispozitivului (${isWhite ? 'Alb' : 'AMOLED'})`
+      : themeMode === 'white'
+      ? language === 'en'
+        ? 'White background (#FFFFFF)'
+        : 'Fundal Alb (#FFFFFF)'
+      : themeMode === 'ios6'
+      ? 'iOS 6 (slate / gloss)'
+      : 'AMOLED Black (#000000)';
 
   return (
     <Modal visible={visible} animationType="fade" onRequestClose={onClose}>
       <SafeAreaView style={[styles.container, { backgroundColor: bg }]}>
-        <View style={[styles.header, { borderBottomColor: border }]}>
-          <Text style={[styles.title, { color: textMain }]}>Setări</Text>
+        <View
+          style={[
+            styles.header,
+            { borderBottomColor: border },
+            isIos6 && styles.ios6Header,
+          ]}
+        >
+          <Text style={[styles.title, { color: textMain }]}>
+            {t(language, 'settings')}
+          </Text>
           <TouchableOpacity
-            style={[styles.closeIconBtn, { backgroundColor: surface, borderColor: border }]}
+            style={[
+              styles.closeIconBtn,
+              { backgroundColor: surface, borderColor: border },
+              isIos6 && styles.ios6Btn,
+            ]}
             onPress={onClose}
-            accessibilityLabel="Închide"
+            accessibilityLabel={t(language, 'back')}
           >
             <Ionicons name="close" size={18} color={textMain} />
           </TouchableOpacity>
         </View>
 
-        <ScrollView contentContainerStyle={styles.body}>
-          <View style={[styles.videoBox, { backgroundColor: surface, borderColor: border }]}>
+        <ScrollView
+          contentContainerStyle={styles.body}
+          bounces={false}
+          alwaysBounceVertical={false}
+          overScrollMode="never"
+          showsVerticalScrollIndicator={false}
+        >
+          <View
+            style={[
+              styles.videoBox,
+              { backgroundColor: surface, borderColor: border },
+              isIos6 && styles.ios6Card,
+            ]}
+          >
             <View style={styles.rowText}>
-              <Text style={[styles.rowTitle, { color: textMain }]}>Iconiță aplicație</Text>
+              <Text style={[styles.rowTitle, { color: textMain }]}>
+                {t(language, 'language')}
+              </Text>
+              <Text style={[styles.rowDesc, { color: textSub }]}>
+                {language === 'en'
+                  ? 'Interface language (persisted)'
+                  : 'Limba interfeței (salvată automat)'}
+              </Text>
+            </View>
+
+            <View style={styles.videoModesRow}>
+              {[
+                { id: 'ro', label: t(language, 'langRo') },
+                { id: 'en', label: t(language, 'langEn') },
+              ].map((opt) => {
+                const active = language === opt.id;
+                return (
+                  <TouchableOpacity
+                    key={opt.id}
+                    style={[
+                      styles.modeTextBtn,
+                      { borderColor: border },
+                      active && styles.modeBtnActive,
+                      isIos6 && styles.ios6Btn,
+                    ]}
+                    onPress={() => onChangeLanguage?.(opt.id)}
+                  >
+                    <Text
+                      style={[
+                        styles.modeBtnText,
+                        { color: active ? '#FFFFFF' : textMain },
+                      ]}
+                    >
+                      {opt.label}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          </View>
+
+          <View
+            style={[
+              styles.videoBox,
+              { backgroundColor: surface, borderColor: border },
+              isIos6 && styles.ios6Card,
+            ]}
+          >
+            <View style={styles.rowText}>
+              <Text style={[styles.rowTitle, { color: textMain }]}>
+                {language === 'en' ? 'App icon' : 'Iconiță aplicație'}
+              </Text>
               <Text style={[styles.rowDesc, { color: textSub }]}>
                 {canChangeIcons
-                  ? 'Alege iconița afișată pe ecranul principal'
+                  ? language === 'en'
+                    ? 'Choose the icon shown on your home screen'
+                    : 'Alege iconița afișată pe ecranul principal'
                   : isExpoGo
-                  ? 'Previzualizare în Expo Go — schimbarea reală cere build nativ'
+                  ? language === 'en'
+                    ? 'Preview in Expo Go — real change requires a native build'
+                    : 'Previzualizare în Expo Go — schimbarea reală cere build nativ'
+                  : language === 'en'
+                  ? 'Rebuild the native app to enable icon switching'
                   : 'Refă build-ul nativ pentru a activa schimbarea iconiței'}
               </Text>
             </View>
@@ -184,6 +303,15 @@ export default function SettingsModal({
             <View style={styles.iconsGrid}>
               {ICON_OPTIONS.map((item) => {
                 const isSelected = activeIcon === item.id;
+                const label = item.labelKey
+                  ? item.labelKey === 'iconDefault'
+                    ? language === 'en'
+                      ? 'Default'
+                      : 'Implicit'
+                    : language === 'en'
+                    ? 'Snow'
+                    : 'Zăpadă'
+                  : item.label;
                 return (
                   <TouchableOpacity
                     key={item.id}
@@ -192,6 +320,7 @@ export default function SettingsModal({
                       styles.iconCard,
                       { borderColor: isSelected ? '#7C5DFA' : border },
                       isSelected && styles.iconCardActive,
+                      isIos6 && styles.ios6Btn,
                     ]}
                     onPress={() => handleSelectIcon(item)}
                   >
@@ -203,7 +332,7 @@ export default function SettingsModal({
                       ]}
                       numberOfLines={1}
                     >
-                      {item.label}
+                      {label}
                     </Text>
                   </TouchableOpacity>
                 );
@@ -211,24 +340,62 @@ export default function SettingsModal({
             </View>
           </View>
 
-          <View style={[styles.row, { backgroundColor: surface, borderColor: border }]}>
+          <View
+            style={[
+              styles.videoBox,
+              { backgroundColor: surface, borderColor: border },
+              isIos6 && styles.ios6Card,
+            ]}
+          >
             <View style={styles.rowText}>
-              <Text style={[styles.rowTitle, { color: textMain }]}>Fundal Alb</Text>
-              <Text style={[styles.rowDesc, { color: textSub }]}>
-                {isWhite ? 'Activ: Fundal Alb (#FFFFFF)' : 'Activ: AMOLED Black (#000000)'}
+              <Text style={[styles.rowTitle, { color: textMain }]}>
+                {t(language, 'theme')}
               </Text>
+              <Text style={[styles.rowDesc, { color: textSub }]}>{themeDesc}</Text>
             </View>
-            <Switch
-              value={isWhite}
-              onValueChange={(val) => onToggleThemeMode(val ? 'white' : 'amoled')}
-            />
+
+            <View style={styles.videoModesRow}>
+              {[
+                { id: 'amoled', label: t(language, 'themeAmoled') },
+                { id: 'white', label: t(language, 'themeWhite') },
+                { id: 'system', label: language === 'en' ? 'Device' : 'Dispozitiv' },
+                { id: 'ios6', label: t(language, 'themeIos6') },
+              ].map((opt) => {
+                const active = themeMode === opt.id;
+                return (
+                  <TouchableOpacity
+                    key={opt.id}
+                    style={[
+                      styles.modeTextBtn,
+                      { borderColor: border },
+                      active && styles.modeBtnActive,
+                      isIos6 && styles.ios6Btn,
+                    ]}
+                    onPress={() => onChangeThemeMode?.(opt.id)}
+                  >
+                    <Text
+                      style={[
+                        styles.modeBtnText,
+                        { color: active ? '#FFFFFF' : textMain },
+                      ]}
+                    >
+                      {opt.label}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
           </View>
 
-          <View style={[styles.row, { backgroundColor: surface, borderColor: border }]}>
+          <View style={[styles.row, { backgroundColor: surface, borderColor: border }, isIos6 && styles.ios6Card]}>
             <View style={styles.rowText}>
-              <Text style={[styles.rowTitle, { color: textMain }]}>Ramă gri pe poză</Text>
+              <Text style={[styles.rowTitle, { color: textMain }]}>
+                {language === 'en' ? 'Photo border' : 'Ramă gri pe poză'}
+              </Text>
               <Text style={[styles.rowDesc, { color: textSub }]}>
-                Afișează chenarul gri lipit de marginea pozei în deck
+                {language === 'en'
+                  ? 'Show the frame hugging the photo edges in the deck'
+                  : 'Afișează chenarul gri lipit de marginea pozei în deck'}
               </Text>
             </View>
             <Switch
@@ -237,11 +404,15 @@ export default function SettingsModal({
             />
           </View>
 
-          <View style={[styles.row, { backgroundColor: surface, borderColor: border }]}>
+          <View style={[styles.row, { backgroundColor: surface, borderColor: border }, isIos6 && styles.ios6Card]}>
             <View style={styles.rowText}>
-              <Text style={[styles.rowTitle, { color: textMain }]}>Butonul „Muncă”</Text>
+              <Text style={[styles.rowTitle, { color: textMain }]}>
+                {language === 'en' ? '"Work" button' : 'Butonul „Muncă”'}
+              </Text>
               <Text style={[styles.rowDesc, { color: textSub }]}>
-                Oprit = doar Șterge și Amintire (plus butoanele extra)
+                {language === 'en'
+                  ? 'Off = only Trash and Keep (plus utility buttons)'
+                  : 'Oprit = doar Șterge și Amintire (plus butoanele extra)'}
               </Text>
             </View>
             <Switch
@@ -250,11 +421,15 @@ export default function SettingsModal({
             />
           </View>
 
-          <View style={[styles.row, { backgroundColor: surface, borderColor: border }]}>
+          <View style={[styles.row, { backgroundColor: surface, borderColor: border }, isIos6 && styles.ios6Card]}>
             <View style={styles.rowText}>
-              <Text style={[styles.rowTitle, { color: textMain }]}>Bară de progres</Text>
+              <Text style={[styles.rowTitle, { color: textMain }]}>
+                {t(language, 'progressBar')}
+              </Text>
               <Text style={[styles.rowDesc, { color: textSub }]}>
-                Afișează o bară subțire sus cu progresul din filtrul activ
+                {language === 'en'
+                  ? 'Show a thin top bar for active filter progress'
+                  : 'Afișează o bară subțire sus cu progresul din filtrul activ'}
               </Text>
             </View>
             <Switch
@@ -263,23 +438,29 @@ export default function SettingsModal({
             />
           </View>
 
-          <View style={[styles.row, { backgroundColor: surface, borderColor: border }]}>
+          <View style={[styles.row, { backgroundColor: surface, borderColor: border }, isIos6 && styles.ios6Card]}>
             <View style={styles.rowText}>
               <Text style={[styles.rowTitle, { color: textMain }]}>
-                Ascunde elementele deja sortate
+                {language === 'en' ? 'Hide already sorted items' : 'Ascunde elementele deja sortate'}
               </Text>
               <Text style={[styles.rowDesc, { color: textSub }]}>
-                Sare peste elementele puse deja în Amintire, Muncă sau Coș
+                {language === 'en'
+                  ? 'Skip items already placed in Keep, Work, or Trash'
+                  : 'Sare peste elementele puse deja în Amintire, Muncă sau Coș'}
               </Text>
             </View>
             <Switch value={hideSorted} onValueChange={onToggleHideSorted} />
           </View>
 
-          <View style={[styles.row, { backgroundColor: surface, borderColor: border }]}>
+          <View style={[styles.row, { backgroundColor: surface, borderColor: border }, isIos6 && styles.ios6Card]}>
             <View style={styles.rowText}>
-              <Text style={[styles.rowTitle, { color: textMain }]}>Swipe cu acțiune</Text>
+              <Text style={[styles.rowTitle, { color: textMain }]}>
+                {language === 'en' ? 'Action swipe' : 'Swipe cu acțiune'}
+              </Text>
               <Text style={[styles.rowDesc, { color: textSub }]}>
-                Oprit = doar navigare stânga/dreapta fără acțiune
+                {language === 'en'
+                  ? 'Off = left/right paging only without action'
+                  : 'Oprit = doar navigare stânga/dreapta fără acțiune'}
               </Text>
             </View>
             <Switch
@@ -288,12 +469,18 @@ export default function SettingsModal({
             />
           </View>
 
-          <View style={[styles.row, { backgroundColor: surface, borderColor: border }]}>
+          <View style={[styles.row, { backgroundColor: surface, borderColor: border }, isIos6 && styles.ios6Card]}>
             <View style={styles.rowText}>
-              <Text style={[styles.rowTitle, { color: textMain }]}>Cele mai noi primele</Text>
+              <Text style={[styles.rowTitle, { color: textMain }]}>
+                {language === 'en' ? 'Newest first' : 'Cele mai noi primele'}
+              </Text>
               <Text style={[styles.rowDesc, { color: textSub }]}>
                 {newestFirst
-                  ? 'Ordine descrescătoare (nou → vechi)'
+                  ? language === 'en'
+                    ? 'Descending order (newest → oldest)'
+                    : 'Ordine descrescătoare (nou → vechi)'
+                  : language === 'en'
+                  ? 'Ascending order (oldest → newest)'
                   : 'Ordine crescătoare (vechi → nou)'}
               </Text>
             </View>
@@ -303,11 +490,15 @@ export default function SettingsModal({
             />
           </View>
 
-          <View style={[styles.row, { backgroundColor: surface, borderColor: border }]}>
+          <View style={[styles.row, { backgroundColor: surface, borderColor: border }, isIos6 && styles.ios6Card]}>
             <View style={styles.rowText}>
-              <Text style={[styles.rowTitle, { color: textMain }]}>Vibrații (Haptics)</Text>
+              <Text style={[styles.rowTitle, { color: textMain }]}>
+                {language === 'en' ? 'Haptics' : 'Vibrații (Haptics)'}
+              </Text>
               <Text style={[styles.rowDesc, { color: textSub }]}>
-                Feedback tactil la pragul de swipe, butoane și navigare
+                {language === 'en'
+                  ? 'Tactile feedback on swipe threshold, buttons, and navigation'
+                  : 'Feedback tactil la pragul de swipe, butoane și navigare'}
               </Text>
             </View>
             <Switch
@@ -316,11 +507,15 @@ export default function SettingsModal({
             />
           </View>
 
-          <View style={[styles.row, { backgroundColor: surface, borderColor: border }]}>
+          <View style={[styles.row, { backgroundColor: surface, borderColor: border }, isIos6 && styles.ios6Card]}>
             <View style={styles.rowText}>
-              <Text style={[styles.rowTitle, { color: textMain }]}>Confirmare la ștergere</Text>
+              <Text style={[styles.rowTitle, { color: textMain }]}>
+                {language === 'en' ? 'Confirm before delete' : 'Confirmare la ștergere'}
+              </Text>
               <Text style={[styles.rowDesc, { color: textSub }]}>
-                Cere confirmare înainte de ștergerea definitivă din galerie
+                {language === 'en'
+                  ? 'Ask for confirmation before permanent deletion from library'
+                  : 'Cere confirmare înainte de ștergerea definitivă din galerie'}
               </Text>
             </View>
             <Switch
@@ -329,11 +524,15 @@ export default function SettingsModal({
             />
           </View>
 
-          <View style={[styles.videoBox, { backgroundColor: surface, borderColor: border }]}>
+          <View style={[styles.videoBox, { backgroundColor: surface, borderColor: border }, isIos6 && styles.ios6Card]}>
             <View style={styles.rowText}>
-              <Text style={[styles.rowTitle, { color: textMain }]}>Mod videouri</Text>
+              <Text style={[styles.rowTitle, { color: textMain }]}>
+                {language === 'en' ? 'Video mode' : 'Mod videouri'}
+              </Text>
               <Text style={[styles.rowDesc, { color: textSub }]}>
-                Alege dacă videourile sunt incluse, excluse sau afișate singure
+                {language === 'en'
+                  ? 'Include, exclude, or show videos only'
+                  : 'Alege dacă videourile sunt incluse, excluse sau afișate singure'}
               </Text>
             </View>
 
@@ -343,6 +542,7 @@ export default function SettingsModal({
                   styles.modeIconBtn,
                   { borderColor: border },
                   videoMode === 'include' && styles.modeBtnActive,
+                  isIos6 && styles.ios6Btn,
                 ]}
                 onPress={() => onChangeVideoMode?.('include')}
                 accessibilityLabel="Include videouri"
@@ -359,6 +559,7 @@ export default function SettingsModal({
                   styles.modeIconBtn,
                   { borderColor: border },
                   videoMode === 'exclude' && styles.modeBtnActive,
+                  isIos6 && styles.ios6Btn,
                 ]}
                 onPress={() => onChangeVideoMode?.('exclude')}
                 accessibilityLabel="Exclude videouri"
@@ -375,6 +576,7 @@ export default function SettingsModal({
                   styles.modeIconBtn,
                   { borderColor: border },
                   videoMode === 'only' && styles.modeBtnActive,
+                  isIos6 && styles.ios6Btn,
                 ]}
                 onPress={() => onChangeVideoMode?.('only')}
                 accessibilityLabel="Doar videouri"
@@ -389,7 +591,11 @@ export default function SettingsModal({
           </View>
 
           <TouchableOpacity
-            style={[styles.backupIconBtn, { backgroundColor: surface, borderColor: '#7C5DFA' }]}
+            style={[
+              styles.backupIconBtn,
+              { backgroundColor: surface, borderColor: '#7C5DFA' },
+              isIos6 && styles.ios6Btn,
+            ]}
             onPress={handleOpenBackup}
             accessibilityLabel="Backup și restore progres JSON"
           >
@@ -397,7 +603,7 @@ export default function SettingsModal({
           </TouchableOpacity>
 
           <TouchableOpacity
-            style={styles.resetIconBtn}
+            style={[styles.resetIconBtn, isIos6 && styles.ios6Btn]}
             onPress={onResetPress}
             accessibilityLabel="Resetează progresul salvat"
           >
@@ -411,12 +617,22 @@ export default function SettingsModal({
           onRequestClose={() => setBackupVisible(false)}
         >
           <SafeAreaView style={[styles.container, { backgroundColor: bg }]}>
-            <View style={[styles.header, { borderBottomColor: border }]}>
+            <View
+              style={[
+                styles.header,
+                { borderBottomColor: border },
+                isIos6 && styles.ios6Header,
+              ]}
+            >
               <Text style={[styles.title, { color: textMain }]}>Backup JSON</Text>
               <TouchableOpacity
-                style={[styles.closeIconBtn, { backgroundColor: surface, borderColor: border }]}
+                style={[
+                  styles.closeIconBtn,
+                  { backgroundColor: surface, borderColor: border },
+                  isIos6 && styles.ios6Btn,
+                ]}
                 onPress={() => setBackupVisible(false)}
-                accessibilityLabel="Închide"
+                accessibilityLabel={t(language, 'back')}
               >
                 <Ionicons name="close" size={18} color={textMain} />
               </TouchableOpacity>
@@ -424,7 +640,9 @@ export default function SettingsModal({
 
             <View style={styles.backupBody}>
               <Text style={[styles.rowDesc, { color: textSub }]}>
-                Copiază, partajează sau lipește un JSON de backup pentru a restaura etichetele și setările.
+                {language === 'en'
+                  ? 'Copy, share, or paste a JSON backup to restore tags and settings.'
+                  : 'Copiază, partajează sau lipește un JSON de backup pentru a restaura etichetele și setările.'}
               </Text>
 
               <TextInput
@@ -435,13 +653,21 @@ export default function SettingsModal({
                   styles.jsonInput,
                   { backgroundColor: surface, borderColor: border, color: textMain },
                 ]}
-                placeholder="Lipește aici JSON-ul de backup..."
+                placeholder={
+                  language === 'en'
+                    ? 'Paste JSON backup here...'
+                    : 'Lipește aici JSON-ul de backup...'
+                }
                 placeholderTextColor={textSub}
               />
 
               <View style={styles.videoModesRow}>
                 <TouchableOpacity
-                  style={[styles.modeIconBtn, { backgroundColor: surface, borderColor: border }]}
+                  style={[
+                    styles.modeIconBtn,
+                    { backgroundColor: surface, borderColor: border },
+                    isIos6 && styles.ios6Btn,
+                  ]}
                   onPress={handleCopyBackup}
                   accessibilityLabel="Copiază JSON"
                 >
@@ -449,7 +675,11 @@ export default function SettingsModal({
                 </TouchableOpacity>
 
                 <TouchableOpacity
-                  style={[styles.modeIconBtn, { backgroundColor: surface, borderColor: border }]}
+                  style={[
+                    styles.modeIconBtn,
+                    { backgroundColor: surface, borderColor: border },
+                    isIos6 && styles.ios6Btn,
+                  ]}
                   onPress={handleShareBackup}
                   accessibilityLabel="Partajează JSON"
                 >
@@ -457,7 +687,7 @@ export default function SettingsModal({
                 </TouchableOpacity>
 
                 <TouchableOpacity
-                  style={[styles.modeIconBtn, styles.modeBtnActive]}
+                  style={[styles.modeIconBtn, styles.modeBtnActive, isIos6 && styles.ios6Btn]}
                   onPress={handleApplyImport}
                   accessibilityLabel="Importă JSON"
                 >
@@ -490,7 +720,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  body: { padding: 16, paddingBottom: 32, gap: 12 },
+  body: {
+    padding: 16,
+    paddingBottom: Platform.OS === 'ios' ? 36 : 24,
+    gap: 12,
+  },
   row: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -535,7 +769,21 @@ const styles = StyleSheet.create({
   },
   videoModesRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: 8,
+  },
+  modeTextBtn: {
+    flexGrow: 1,
+    minWidth: '45%',
+    height: 40,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    paddingHorizontal: 6,
+  },
+  modeBtnText: {
+    fontSize: 12,
+    fontWeight: '700',
   },
   modeIconBtn: {
     flex: 1,
@@ -575,5 +823,19 @@ const styles = StyleSheet.create({
     padding: 12,
     fontSize: 12,
     textAlignVertical: 'top',
+  },
+  ios6Header: {
+    backgroundColor: '#324A64',
+    borderBottomColor: '#1B2A3A',
+  },
+  ios6Card: {
+    borderRadius: 8,
+    borderTopColor: 'rgba(255,255,255,0.22)',
+    borderBottomColor: 'rgba(0,0,0,0.45)',
+  },
+  ios6Btn: {
+    borderRadius: 6,
+    borderTopColor: 'rgba(255,255,255,0.35)',
+    borderBottomColor: 'rgba(0,0,0,0.5)',
   },
 });

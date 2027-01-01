@@ -9,11 +9,13 @@ import {
   View,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { t } from '../constants/i18n';
 
 const MIN_MONTH_ITEMS = 15;
 
 export default function OrganizeMenuScreen({
   themeMode = 'amoled',
+  language = 'ro',
   videoMode = 'include',
   videosCount = 0,
   largeFilesSizeLabel = '0 MB',
@@ -33,17 +35,26 @@ export default function OrganizeMenuScreen({
   onRefreshGallery,
 }) {
   const isWhite = themeMode === 'white';
-  const bg = isWhite ? '#FFFFFF' : '#000000';
-  const surface = isWhite ? '#F3F4F6' : '#0A0A0A';
-  const border = isWhite ? '#D1D5DB' : '#262626';
+  const isIos6 = themeMode === 'ios6';
+
+  const bg = isWhite ? '#FFFFFF' : isIos6 ? '#3A3F47' : '#000000';
+  const surface = isWhite ? '#F3F4F6' : isIos6 ? '#2C323A' : '#0A0A0A';
+  const border = isWhite ? '#D1D5DB' : isIos6 ? '#55606E' : '#262626';
   const textMain = isWhite ? '#000000' : '#FFFFFF';
-  const textSub = isWhite ? '#4B5563' : '#A3A3A3';
+  const textSub = isWhite ? '#4B5563' : isIos6 ? '#C0C8D1' : '#A3A3A3';
+  const isEn = language === 'en';
 
   const videoLabel =
     videoMode === 'exclude'
-      ? 'Exclus'
+      ? isEn
+        ? 'Excluded'
+        : 'Exclus'
       : videoMode === 'only'
-      ? 'Doar video'
+      ? isEn
+        ? 'Video only'
+        : 'Doar video'
+      : isEn
+      ? 'Included'
       : 'Inclus';
 
   const { majorMonths, mergedSmallCount } = useMemo(() => {
@@ -74,7 +85,11 @@ export default function OrganizeMenuScreen({
     <TouchableOpacity
       key={key}
       activeOpacity={0.8}
-      style={[styles.menuRow, { backgroundColor: rowBg }]}
+      style={[
+        styles.menuRow,
+        { backgroundColor: rowBg },
+        isIos6 && styles.ios6Row,
+      ]}
       onPress={onPress}
     >
       <View style={styles.rowLeft}>
@@ -93,22 +108,31 @@ export default function OrganizeMenuScreen({
 
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: bg }]}>
-      <View style={styles.topHeader}>
+      <View
+        style={[
+          styles.topHeader,
+          isIos6 && styles.ios6Header,
+        ]}
+      >
         <View style={styles.headerLeft}>
           <Text style={[styles.screenTitle, { color: textMain }]} numberOfLines={1}>
-            Organize
+            {isEn ? 'Organize' : 'Organize'}
           </Text>
           <Text style={[styles.summaryLine, { color: textSub }]} numberOfLines={2}>
-            Amintiri: {memoriesCount} · Muncă/Foi: {workCount} · În coș: {trashCount} · Video: {videoLabel}
+            {t(language, 'memory')}: {memoriesCount} · {t(language, 'work')}: {workCount} · {t(language, 'trash')}: {trashCount} · Video: {videoLabel}
           </Text>
         </View>
 
         <View style={styles.headerButtons}>
           <TouchableOpacity
-            style={[styles.headerIconBtn, { backgroundColor: surface, borderColor: border }]}
+            style={[
+              styles.headerIconBtn,
+              { backgroundColor: surface, borderColor: border },
+              isIos6 && styles.ios6Btn,
+            ]}
             onPress={onRefreshGallery}
             disabled={loadingMore}
-            accessibilityLabel="Reîncarcă galeria"
+            accessibilityLabel={isEn ? 'Refresh gallery' : 'Reîncarcă galeria'}
           >
             {loadingMore ? (
               <ActivityIndicator size="small" color={textMain} />
@@ -118,17 +142,21 @@ export default function OrganizeMenuScreen({
           </TouchableOpacity>
 
           <TouchableOpacity
-            style={[styles.headerIconBtn, { backgroundColor: surface, borderColor: border }]}
+            style={[
+              styles.headerIconBtn,
+              { backgroundColor: surface, borderColor: border },
+              isIos6 && styles.ios6Btn,
+            ]}
             onPress={onOpenSettings}
-            accessibilityLabel="Setări"
+            accessibilityLabel={t(language, 'settings')}
           >
             <Ionicons name="settings-outline" size={18} color={textMain} />
           </TouchableOpacity>
 
           <TouchableOpacity
-            style={styles.trashIconBtn}
+            style={[styles.trashIconBtn, isIos6 && styles.ios6Btn]}
             onPress={onOpenTrash}
-            accessibilityLabel="Coș"
+            accessibilityLabel={t(language, 'trash')}
           >
             <Ionicons name="trash-outline" size={16} color="#FFFFFF" />
             <Text style={styles.trashBtnText}>{trashCount}</Text>
@@ -136,14 +164,20 @@ export default function OrganizeMenuScreen({
         </View>
       </View>
 
-      <ScrollView contentContainerStyle={styles.scrollBody}>
+      <ScrollView
+        contentContainerStyle={styles.scrollBody}
+        bounces={false}
+        alwaysBounceVertical={false}
+        overScrollMode="never"
+        showsVerticalScrollIndicator={false}
+      >
         <Text style={[styles.sectionLabel, { color: textSub }]}>
-          CATEGORII SEPARATE
+          {isEn ? 'SEPARATE CATEGORIES' : 'CATEGORII SEPARATE'}
         </Text>
         <View style={styles.groupStack}>
           {renderRow({
             key: 'MEMORIES',
-            title: 'Amintiri',
+            title: t(language, 'memory'),
             count: memoriesCount,
             rowBg: '#1D4ED8',
             textColor: '#FFFFFF',
@@ -154,7 +188,7 @@ export default function OrganizeMenuScreen({
 
           {renderRow({
             key: 'WORK',
-            title: 'Muncă / Foi',
+            title: t(language, 'work'),
             count: workCount,
             rowBg: '#B45309',
             textColor: '#FFFFFF',
@@ -165,12 +199,19 @@ export default function OrganizeMenuScreen({
         </View>
 
         <Text style={[styles.sectionLabel, { color: textSub }]}>
-          SECȚIUNI PRINCIPALE
+          {isEn ? 'MAIN SECTIONS' : 'SECȚIUNI PRINCIPALE'}
         </Text>
         <View style={styles.groupStack}>
           {renderRow({
             key: 'ALL',
-            title: videoMode === 'exclude' ? 'Doar poze' : 'Toate',
+            title:
+              videoMode === 'exclude'
+                ? isEn
+                  ? 'Photos only'
+                  : 'Doar poze'
+                : isEn
+                ? 'All'
+                : 'Toate',
             count: exactAllCount,
             rowBg: '#F3F4F6',
             textColor: '#111827',
@@ -181,7 +222,7 @@ export default function OrganizeMenuScreen({
 
           {renderRow({
             key: 'LARGE_FILES',
-            title: 'Fișiere mari',
+            title: isEn ? 'Large files' : 'Fișiere mari',
             count: largeFilesSizeLabel,
             rowBg: '#7F1D1D',
             textColor: '#FFFFFF',
@@ -192,7 +233,7 @@ export default function OrganizeMenuScreen({
 
           {renderRow({
             key: 'VIDEOS',
-            title: 'Doar videouri',
+            title: isEn ? 'Videos only' : 'Doar videouri',
             count: videosCount,
             rowBg: '#92400E',
             textColor: '#FFFFFF',
@@ -203,7 +244,7 @@ export default function OrganizeMenuScreen({
 
           {renderRow({
             key: 'LAST_24H',
-            title: 'Ultimele 24h',
+            title: isEn ? 'Last 24h' : 'Ultimele 24h',
             count: last24hCount,
             rowBg: '#115E59',
             textColor: '#FFFFFF',
@@ -225,7 +266,7 @@ export default function OrganizeMenuScreen({
 
           {renderRow({
             key: 'SCREENSHOTS',
-            title: 'Capturi de ecran',
+            title: isEn ? 'Screenshots' : 'Capturi de ecran',
             count: screenshotsCount,
             rowBg: '#E5E7EB',
             textColor: '#111827',
@@ -235,9 +276,11 @@ export default function OrganizeMenuScreen({
           })}
         </View>
 
-        {(majorMonths.length > 0 || mergedSmallCount > 0) ? (
+        {majorMonths.length > 0 || mergedSmallCount > 0 ? (
           <>
-            <Text style={[styles.sectionLabel, { color: textSub }]}>PE LUNI</Text>
+            <Text style={[styles.sectionLabel, { color: textSub }]}>
+              {isEn ? 'BY MONTH' : 'PE LUNI'}
+            </Text>
             <View style={styles.groupStack}>
               {majorMonths.map((m, idx) => {
                 const colors = ['#BBF7D0', '#FECACA', '#FDE68A', '#BFDBFE'];
@@ -256,7 +299,7 @@ export default function OrganizeMenuScreen({
               {mergedSmallCount > 0
                 ? renderRow({
                     key: 'SMALL_MONTHS',
-                    title: 'Alte luni (<15)',
+                    title: isEn ? 'Other months (<15)' : 'Alte luni (<15)',
                     count: mergedSmallCount,
                     rowBg: '#CBD5E1',
                     textColor: '#111827',
@@ -271,10 +314,14 @@ export default function OrganizeMenuScreen({
 
         {hasNextPage ? (
           <TouchableOpacity
-            style={[styles.loadMoreBtn, { backgroundColor: surface, borderColor: border }]}
+            style={[
+              styles.loadMoreBtn,
+              { backgroundColor: surface, borderColor: border },
+              isIos6 && styles.ios6Btn,
+            ]}
             onPress={onLoadAllRemaining}
             disabled={loadingMore}
-            accessibilityLabel="Încarcă restul elementelor"
+            accessibilityLabel={isEn ? 'Load remaining items' : 'Încarcă restul elementelor'}
           >
             {loadingMore ? (
               <ActivityIndicator size="small" color={textMain} />
@@ -367,5 +414,24 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     alignItems: 'center',
     borderWidth: 1,
+  },
+  ios6Header: {
+    backgroundColor: '#324A64',
+    paddingBottom: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: '#1B2A3A',
+  },
+  ios6Row: {
+    borderRadius: 8,
+    borderWidth: 1,
+    borderTopColor: 'rgba(255,255,255,0.35)',
+    borderBottomColor: 'rgba(0,0,0,0.45)',
+    borderLeftColor: 'rgba(255,255,255,0.12)',
+    borderRightColor: 'rgba(0,0,0,0.25)',
+  },
+  ios6Btn: {
+    borderRadius: 6,
+    borderTopColor: 'rgba(255,255,255,0.35)',
+    borderBottomColor: 'rgba(0,0,0,0.5)',
   },
 });

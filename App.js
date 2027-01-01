@@ -7,6 +7,7 @@ import {
   StyleSheet,
   Text,
   TouchableOpacity,
+  useColorScheme,
   View,
 } from 'react-native';
 import * as MediaLibrary from 'expo-media-library';
@@ -20,6 +21,7 @@ import {
   FETCH_PAGE_SIZE,
   STORAGE_KEY,
 } from './src/constants/sortator';
+import { normalizeLanguage, t } from './src/constants/i18n';
 import {
   formatMonthKey,
   isLikelyScreenshot,
@@ -41,9 +43,15 @@ const PREFETCH_DEBOUNCE_MS = 180;
 const BATCH_SAVE_THRESHOLD = 12;
 const LARGE_FILE_THRESHOLD_BYTES = 50 * 1024 * 1024;
 const SIZE_CACHE_KEY = `${STORAGE_KEY}:size_cache_v1`;
+const LANGUAGE_STORAGE_KEY = `${STORAGE_KEY}:language_v1`;
 const INITIAL_PHOTO_PAGES = 2;
 const INITIAL_VIDEO_PAGES = 1;
 const BACKGROUND_CHUNK_PAGES = 8;
+
+function normalizeThemeMode(mode) {
+  if (mode === 'white' || mode === 'system' || mode === 'ios6') return mode;
+  return 'amoled';
+}
 
 function estimateAssetBytes(asset, sizeCache = {}) {
   if (!asset) return 0;
@@ -87,6 +95,7 @@ function formatTotalBytes(bytes) {
 }
 
 export default function App() {
+  const systemColorScheme = useColorScheme();
   const [permission, requestPermission] = MediaLibrary.usePermissions();
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -106,6 +115,7 @@ export default function App() {
   const [history, setHistory] = useState([]);
 
   const [themeMode, setThemeMode] = useState('amoled');
+  const [language, setLanguage] = useState('ro');
   const [hideSorted, setHideSorted] = useState(false);
   const [swipeActionEnabled, setSwipeActionEnabled] = useState(true);
   const [videoMode, setVideoMode] = useState('include');
@@ -134,6 +144,7 @@ export default function App() {
   const latestStateRef = useRef({
     decisionsMap: {},
     themeMode: 'amoled',
+    language: 'ro',
     hideSorted: false,
     swipeActionEnabled: true,
     videoMode: 'include',
@@ -145,6 +156,14 @@ export default function App() {
     showProgressBarEnabled: false,
   });
   const isFetchingRef = useRef(false);
+
+  const effectiveThemeMode = useMemo(() => {
+    if (themeMode === 'ios6') return 'ios6';
+    if (themeMode === 'system') {
+      return systemColorScheme === 'light' ? 'white' : 'amoled';
+    }
+    return themeMode === 'white' ? 'white' : 'amoled';
+  }, [themeMode, systemColorScheme]);
 
   const notifyHaptic = useCallback(
     (type = 'light') => {
@@ -160,6 +179,7 @@ export default function App() {
     (
       mapObj,
       theme,
+      lang,
       hide,
       swipe,
       vidMode,
@@ -197,7 +217,8 @@ export default function App() {
         fav,
         memories,
         work,
-        themeMode: theme === 'white' ? 'white' : 'amoled',
+        themeMode: normalizeThemeMode(theme),
+        language: normalizeLanguage(lang),
         hideSorted: hide,
         swipeActionEnabled: swipe,
         videoMode: vidMode,
@@ -235,6 +256,7 @@ export default function App() {
       const payload = buildStoragePayload(
         current.decisionsMap,
         current.themeMode,
+        current.language,
         current.hideSorted,
         current.swipeActionEnabled,
         current.videoMode,
@@ -246,7 +268,13 @@ export default function App() {
         current.showProgressBarEnabled
       );
       try {
-        await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+        await Promise.all([
+          AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(payload)),
+          AsyncStorage.setItem(
+            LANGUAGE_STORAGE_KEY,
+            normalizeLanguage(current.language)
+          ),
+        ]);
       } catch {
         // Ignorăm erorile ocazionale de scriere
       }
@@ -267,6 +295,7 @@ export default function App() {
     (
       nextMap,
       nextTheme,
+      nextLanguage,
       nextHide,
       nextSwipe,
       nextVideoMode,
@@ -280,7 +309,8 @@ export default function App() {
     ) => {
       const nextRef = {
         decisionsMap: nextMap,
-        themeMode: nextTheme === 'white' ? 'white' : 'amoled',
+        themeMode: normalizeThemeMode(nextTheme),
+        language: normalizeLanguage(nextLanguage),
         hideSorted: nextHide,
         swipeActionEnabled: nextSwipe,
         videoMode: nextVideoMode,
@@ -303,8 +333,8 @@ export default function App() {
 
   const persistCurrentPrefs = useCallback(
     (overrides = {}) => {
-      const nextTheme =
-        (overrides.themeMode ?? themeMode) === 'white' ? 'white' : 'amoled';
+      const nextTheme = normalizeThemeMode(overrides.themeMode ?? themeMode);
+      const nextLanguage = normalizeLanguage(overrides.language ?? language);
       const nextHide = overrides.hideSorted ?? hideSorted;
       const nextSwipe = overrides.swipeActionEnabled ?? swipeActionEnabled;
       const nextVideo = overrides.videoMode ?? videoMode;
@@ -318,6 +348,7 @@ export default function App() {
       schedulePersist(
         decisionsMap,
         nextTheme,
+        nextLanguage,
         nextHide,
         nextSwipe,
         nextVideo,
@@ -333,6 +364,7 @@ export default function App() {
     [
       decisionsMap,
       themeMode,
+      language,
       hideSorted,
       swipeActionEnabled,
       videoMode,
@@ -365,7 +397,8 @@ export default function App() {
         initMap[id] = 'trash';
       });
 
-      const themeInit = saved.themeMode === 'white' ? 'white' : 'amoled';
+      const themeInit = normalizeThemeMode(saved.themeMode);
+      const langInit = normalizeLanguage(saved.language ?? language);
       const hideSortedInit = Boolean(saved.hideSorted);
       const swipeInit =
         typeof saved.swipeActionEnabled === 'boolean'
@@ -395,6 +428,7 @@ export default function App() {
       latestStateRef.current = {
         decisionsMap: initMap,
         themeMode: themeInit,
+        language: langInit,
         hideSorted: hideSortedInit,
         swipeActionEnabled: swipeInit,
         videoMode: videoInit,
@@ -408,6 +442,7 @@ export default function App() {
 
       setDecisionsMap(initMap);
       setThemeMode(themeInit);
+      setLanguage(langInit);
       setHideSorted(hideSortedInit);
       setSwipeActionEnabled(swipeInit);
       setVideoMode(videoInit);
@@ -422,13 +457,14 @@ export default function App() {
 
       flushStorage(latestStateRef.current);
     },
-    [flushStorage]
+    [flushStorage, language]
   );
 
   const exportProgressJson = useCallback(() => {
     const payload = buildStoragePayload(
       decisionsMap,
       themeMode,
+      language,
       hideSorted,
       swipeActionEnabled,
       videoMode,
@@ -444,6 +480,7 @@ export default function App() {
     buildStoragePayload,
     decisionsMap,
     themeMode,
+    language,
     hideSorted,
     swipeActionEnabled,
     videoMode,
@@ -500,11 +537,20 @@ export default function App() {
     };
   }, [decisionsMap]);
 
-  const handleToggleThemeMode = async (nextTheme) => {
-    const normalized = nextTheme === 'white' ? 'white' : 'amoled';
+  const handleChangeThemeMode = async (nextTheme) => {
+    const normalized = normalizeThemeMode(nextTheme);
     setThemeMode(normalized);
     persistCurrentPrefs({ themeMode: normalized });
   };
+
+  const handleChangeLanguage = useCallback(
+    async (nextLang) => {
+      const normalized = normalizeLanguage(nextLang);
+      setLanguage(normalized);
+      persistCurrentPrefs({ language: normalized });
+    },
+    [persistCurrentPrefs]
+  );
 
   const handleToggleHideSorted = async (value) => {
     setHideSorted(value);
@@ -696,17 +742,20 @@ export default function App() {
       setLoading(true);
       try {
         let saved = {};
+        let savedLang = null;
         if (resetStorage) {
           await AsyncStorage.removeItem(STORAGE_KEY);
           await AsyncStorage.removeItem(SIZE_CACHE_KEY);
           sizeCacheRef.current = {};
           setSizeCache({});
         } else {
-          const [savedRaw, sizeRaw] = await Promise.all([
+          const [savedRaw, sizeRaw, langRaw] = await Promise.all([
             AsyncStorage.getItem(STORAGE_KEY),
             AsyncStorage.getItem(SIZE_CACHE_KEY),
+            AsyncStorage.getItem(LANGUAGE_STORAGE_KEY),
           ]);
           saved = savedRaw ? JSON.parse(savedRaw) : {};
+          savedLang = langRaw;
           const parsedSizes = sizeRaw ? JSON.parse(sizeRaw) : {};
           if (parsedSizes && typeof parsedSizes === 'object') {
             sizeCacheRef.current = parsedSizes;
@@ -731,7 +780,8 @@ export default function App() {
           initMap[id] = 'trash';
         });
 
-        const themeInit = saved.themeMode === 'white' ? 'white' : 'amoled';
+        const themeInit = normalizeThemeMode(saved.themeMode);
+        const langInit = normalizeLanguage(savedLang ?? saved.language);
         const hideSortedInit = Boolean(saved.hideSorted);
         const swipeInit =
           typeof saved.swipeActionEnabled === 'boolean'
@@ -763,6 +813,7 @@ export default function App() {
         latestStateRef.current = {
           decisionsMap: initMap,
           themeMode: themeInit,
+          language: langInit,
           hideSorted: hideSortedInit,
           swipeActionEnabled: swipeInit,
           videoMode: videoInit,
@@ -782,6 +833,7 @@ export default function App() {
 
         setDecisionsMap(initMap);
         setThemeMode(themeInit);
+        setLanguage(langInit);
         setHideSorted(hideSortedInit);
         setSwipeActionEnabled(swipeInit);
         setVideoMode(videoInit);
@@ -967,8 +1019,8 @@ export default function App() {
     }
     if (selectedFilter === 'MEMORIES') {
       return mediaFilteredAssets.filter((item) => {
-        const t = decisionsMap[item.id];
-        return t === 'memory' || t === 'fav' || t === 'keep';
+        const tag = decisionsMap[item.id];
+        return tag === 'memory' || tag === 'fav' || tag === 'keep';
       });
     }
     if (selectedFilter === 'WORK') {
@@ -1195,6 +1247,7 @@ export default function App() {
     schedulePersist(
       nextMap,
       themeMode,
+      language,
       hideSorted,
       swipeActionEnabled,
       videoMode,
@@ -1213,6 +1266,7 @@ export default function App() {
     selectedFilter,
     schedulePersist,
     themeMode,
+    language,
     hideSorted,
     swipeActionEnabled,
     videoMode,
@@ -1265,6 +1319,7 @@ export default function App() {
       schedulePersist(
         nextMap,
         themeMode,
+        language,
         hideSorted,
         swipeActionEnabled,
         videoMode,
@@ -1288,6 +1343,7 @@ export default function App() {
       advanceToNextPeriodOrFinish,
       schedulePersist,
       themeMode,
+      language,
       swipeActionEnabled,
       videoMode,
       hapticsEnabled,
@@ -1312,6 +1368,7 @@ export default function App() {
       schedulePersist(
         nextMap,
         themeMode,
+        language,
         hideSorted,
         swipeActionEnabled,
         videoMode,
@@ -1327,6 +1384,7 @@ export default function App() {
     [
       decisionsMap,
       themeMode,
+      language,
       hideSorted,
       swipeActionEnabled,
       videoMode,
@@ -1386,6 +1444,7 @@ export default function App() {
     schedulePersist(
       nextMap,
       themeMode,
+      language,
       hideSorted,
       swipeActionEnabled,
       videoMode,
@@ -1406,6 +1465,7 @@ export default function App() {
     queueLength,
     schedulePersist,
     themeMode,
+    language,
     swipeActionEnabled,
     videoMode,
     hapticsEnabled,
@@ -1430,6 +1490,7 @@ export default function App() {
       schedulePersist(
         nextMap,
         themeMode,
+        language,
         hideSorted,
         swipeActionEnabled,
         videoMode,
@@ -1447,6 +1508,7 @@ export default function App() {
       queue,
       schedulePersist,
       themeMode,
+      language,
       hideSorted,
       swipeActionEnabled,
       videoMode,
@@ -1501,6 +1563,7 @@ export default function App() {
         await schedulePersist(
           nextMap,
           themeMode,
+          language,
           hideSorted,
           swipeActionEnabled,
           videoMode,
@@ -1524,6 +1587,7 @@ export default function App() {
     index,
     decisionsMap,
     themeMode,
+    language,
     hideSorted,
     swipeActionEnabled,
     videoMode,
@@ -1577,8 +1641,8 @@ export default function App() {
   const activeFilterLabel = useMemo(() => {
     if (selectedFilter === 'LARGE_FILES') return 'Fișiere mari';
     if (selectedFilter === 'VIDEOS') return 'Doar videouri';
-    if (selectedFilter === 'MEMORIES') return 'Amintiri';
-    if (selectedFilter === 'WORK') return 'Muncă / Foi';
+    if (selectedFilter === 'MEMORIES') return t(language, 'memory');
+    if (selectedFilter === 'WORK') return t(language, 'work');
     if (selectedFilter === 'LAST_24H') return 'Ultimele 24h';
     if (selectedFilter === 'RANDOM') return 'Random';
     if (selectedFilter === 'SCREENSHOTS') return 'Capturi de ecran';
@@ -1586,7 +1650,7 @@ export default function App() {
     if (selectedFilter.startsWith('MONTH:'))
       return selectedFilter.replace('MONTH:', '');
     return videoMode === 'exclude' ? 'Doar poze' : 'Toate';
-  }, [selectedFilter, videoMode]);
+  }, [selectedFilter, videoMode, language]);
 
   const isCurrentAssetFavorite = useMemo(() => {
     if (!currentAsset) return false;
@@ -1596,16 +1660,26 @@ export default function App() {
   const currentDecisionTag = useMemo(() => {
     if (!currentAsset) return null;
     const tag = decisionsMap[currentAsset.id];
-    if (tag === 'trash') return 'În coș';
-    if (tag === 'work') return 'Muncă';
-    if (tag === 'fav') return 'Favorit / Amintire';
-    if (tag === 'memory' || tag === 'keep') return 'Amintire';
+    if (tag === 'trash') return t(language, 'trash');
+    if (tag === 'work') return t(language, 'work');
+    if (tag === 'fav') return `${t(language, 'favorite')} / ${t(language, 'memory')}`;
+    if (tag === 'memory' || tag === 'keep') return t(language, 'memory');
     return null;
-  }, [currentAsset, decisionsMap]);
+  }, [currentAsset, decisionsMap, language]);
 
-  const rootBg = themeMode === 'white' ? '#FFFFFF' : '#000000';
-  const rootText = themeMode === 'white' ? '#000000' : '#FFFFFF';
-  const rootSub = themeMode === 'white' ? '#4B5563' : '#A3A3A3';
+  const rootBg =
+    effectiveThemeMode === 'white'
+      ? '#FFFFFF'
+      : effectiveThemeMode === 'ios6'
+      ? '#3A3F47'
+      : '#000000';
+  const rootText = effectiveThemeMode === 'white' ? '#000000' : '#FFFFFF';
+  const rootSub =
+    effectiveThemeMode === 'white'
+      ? '#4B5563'
+      : effectiveThemeMode === 'ios6'
+      ? '#C0C8D1'
+      : '#A3A3A3';
 
   if (!permission) {
     return (
@@ -1649,7 +1723,8 @@ export default function App() {
     <GestureHandlerRootView style={[styles.root, { backgroundColor: rootBg }]}>
       {screen === 'menu' ? (
         <OrganizeMenuScreen
-          themeMode={themeMode}
+          themeMode={effectiveThemeMode}
+          language={language}
           hideSorted={hideSorted}
           videoMode={videoMode}
           videosCount={videosCount}
@@ -1675,7 +1750,8 @@ export default function App() {
         />
       ) : (
         <SortDeckScreen
-          themeMode={themeMode}
+          themeMode={effectiveThemeMode}
+          language={language}
           activeFilterLabel={activeFilterLabel}
           queue={queue}
           currentAsset={currentAsset}
@@ -1757,6 +1833,8 @@ export default function App() {
         <SettingsModal
           visible={settingsModalVisible}
           themeMode={themeMode}
+          effectiveThemeMode={effectiveThemeMode}
+          language={language}
           hideSorted={hideSorted}
           swipeActionEnabled={swipeActionEnabled}
           videoMode={videoMode}
@@ -1766,7 +1844,8 @@ export default function App() {
           showPhotoFrameEnabled={showPhotoFrameEnabled}
           showWorkButtonEnabled={showWorkButtonEnabled}
           showProgressBarEnabled={showProgressBarEnabled}
-          onToggleThemeMode={handleToggleThemeMode}
+          onChangeThemeMode={handleChangeThemeMode}
+          onChangeLanguage={handleChangeLanguage}
           onToggleHideSorted={handleToggleHideSorted}
           onToggleSwipeAction={handleToggleSwipeMode}
           onChangeVideoMode={handleChangeVideoMode}

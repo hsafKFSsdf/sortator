@@ -29,18 +29,17 @@ import Animated, {
   withSequence,
   withTiming,
 } from 'react-native-reanimated';
-import {
-  SCREEN_WIDTH,
-  SWIPE_THRESHOLD_Y,
-} from '../constants/sortator';
+import { SCREEN_WIDTH, SWIPE_THRESHOLD_Y } from '../constants/sortator';
+import { t } from '../constants/i18n';
 import { triggerHaptic } from '../utils/haptics';
 
 const BATCH_DELETE_MILESTONE = 25;
 const PREFETCH_AHEAD = 2;
 const PREFETCH_BEHIND = 1;
 const MAX_PREFETCH_CACHE = 80;
+const SWIPE_THRESHOLD_X = 85;
 
-function formatAssetMeta(asset) {
+function formatAssetMeta(asset, language = 'ro') {
   if (!asset) return '';
   const parts = [];
   if (typeof asset.duration === 'number' && asset.duration > 0) {
@@ -57,7 +56,7 @@ function formatAssetMeta(asset) {
       asset.creationTime > 1e12 ? asset.creationTime : asset.creationTime * 1000
     );
     if (!Number.isNaN(d.getTime())) {
-      parts.push(d.toLocaleDateString('ro-RO'));
+      parts.push(d.toLocaleDateString(language === 'en' ? 'en-US' : 'ro-RO'));
     }
   }
   return parts.join(' · ');
@@ -95,7 +94,14 @@ function getEdgeColorForAction(decision, isFavToggle = false) {
   return '#22C55E';
 }
 
-function DeckVideoPage({ asset, isActive, style, onAssetSizeResolved }) {
+function DeckVideoPage({
+  asset,
+  isActive,
+  initialMuted = true,
+  language = 'ro',
+  style,
+  onAssetSizeResolved,
+}) {
   const [resolvedUri, setResolvedUri] = useState(null);
   const [loadError, setLoadError] = useState(false);
 
@@ -138,7 +144,7 @@ function DeckVideoPage({ asset, isActive, style, onAssetSizeResolved }) {
 
   const player = useVideoPlayer(activeSource, (p) => {
     p.loop = true;
-    p.muted = false;
+    p.muted = Boolean(initialMuted);
   });
 
   useEffect(() => {
@@ -146,13 +152,11 @@ function DeckVideoPage({ asset, isActive, style, onAssetSizeResolved }) {
 
     try {
       if (isActive && resolvedUri) {
-        player.muted = false;
         player.loop = true;
         if (!player.playing) {
           player.play();
         }
       } else {
-        player.muted = true;
         player.pause();
       }
     } catch {
@@ -161,7 +165,6 @@ function DeckVideoPage({ asset, isActive, style, onAssetSizeResolved }) {
 
     return () => {
       try {
-        player.muted = true;
         player.pause();
       } catch {
         // Ignorăm la unmount
@@ -185,7 +188,9 @@ function DeckVideoPage({ asset, isActive, style, onAssetSizeResolved }) {
     return (
       <View style={[style, styles.videoPlaceholder]}>
         <Ionicons name="alert-circle-outline" size={28} color="#F59E0B" />
-        <Text style={styles.videoErrorText}>Video indisponibil local</Text>
+        <Text style={styles.videoErrorText}>
+          {t(language, 'videoLocalUnavailable')}
+        </Text>
       </View>
     );
   }
@@ -204,10 +209,13 @@ function DeckVideoPage({ asset, isActive, style, onAssetSizeResolved }) {
 const CarouselPageItem = React.memo(function CarouselPageItem({
   item,
   isActive,
+  sessionMuted,
+  language,
   pageWidth,
   pageHeight,
   frameBorderCol,
   showPhotoFrameEnabled,
+  swipeActionEnabled,
   bg,
   canGoPrev,
   canGoNext,
@@ -222,19 +230,17 @@ const CarouselPageItem = React.memo(function CarouselPageItem({
     [item, pageWidth, pageHeight]
   );
 
-  const centerDoubleTap = useMemo(
-    () =>
-      Gesture.Tap()
-        .numberOfTaps(2)
-        .maxDuration(250)
-        .enabled(Boolean(item) && item?.mediaType !== 'video')
-        .onEnd((_event, success) => {
-          if (success) {
-            runOnJS(onDoubleTapCenter)();
-          }
-        }),
-    [item, onDoubleTapCenter]
-  );
+  const lastTapRef = useRef(0);
+  const handleCenterPress = useCallback(() => {
+    if (!item || item.mediaType === 'video') return;
+    const now = Date.now();
+    if (now - lastTapRef.current < 260) {
+      lastTapRef.current = 0;
+      onDoubleTapCenter();
+    } else {
+      lastTapRef.current = now;
+    }
+  }, [item, onDoubleTapCenter]);
 
   const isVideoItem = item?.mediaType === 'video';
 
@@ -256,6 +262,8 @@ const CarouselPageItem = React.memo(function CarouselPageItem({
           <DeckVideoPage
             asset={item}
             isActive={isActive}
+            initialMuted={sessionMuted}
+            language={language}
             style={styles.photo}
             onAssetSizeResolved={onAssetSizeResolved}
           />
@@ -272,7 +280,7 @@ const CarouselPageItem = React.memo(function CarouselPageItem({
         )}
       </View>
 
-      {!isVideoItem ? (
+      {!isVideoItem && !swipeActionEnabled ? (
         <View pointerEvents="box-none" style={styles.sideTapLayer}>
           <TouchableOpacity
             activeOpacity={1}
@@ -280,9 +288,11 @@ const CarouselPageItem = React.memo(function CarouselPageItem({
             onPress={onStepPrev}
             style={styles.sideTapZone}
           />
-          <GestureDetector gesture={centerDoubleTap}>
-            <View style={styles.centerDoubleTapZone} />
-          </GestureDetector>
+          <TouchableOpacity
+            activeOpacity={1}
+            onPress={handleCenterPress}
+            style={styles.centerDoubleTapZone}
+          />
           <TouchableOpacity
             activeOpacity={1}
             disabled={!canGoNext}
@@ -297,6 +307,7 @@ const CarouselPageItem = React.memo(function CarouselPageItem({
 
 export default function SortDeckScreen({
   themeMode = 'amoled',
+  language = 'ro',
   queue = [],
   currentAsset,
   index,
@@ -326,12 +337,14 @@ export default function SortDeckScreen({
   onUndo,
 }) {
   const isWhite = themeMode === 'white';
-  const bg = isWhite ? '#FFFFFF' : '#000000';
-  const panelBg = isWhite ? '#F3F4F6' : '#0A0A0A';
-  const borderCol = isWhite ? '#D1D5DB' : '#262626';
-  const frameBorderCol = isWhite ? '#9CA3AF' : '#3F3F46';
+  const isIos6 = themeMode === 'ios6';
+
+  const bg = isWhite ? '#FFFFFF' : isIos6 ? '#3A3F47' : '#000000';
+  const panelBg = isWhite ? '#F3F4F6' : isIos6 ? '#2C323A' : '#0A0A0A';
+  const borderCol = isWhite ? '#D1D5DB' : isIos6 ? '#55606E' : '#262626';
+  const frameBorderCol = isWhite ? '#9CA3AF' : isIos6 ? '#8A96A6' : '#3F3F46';
   const textMain = isWhite ? '#000000' : '#FFFFFF';
-  const textSub = isWhite ? '#4B5563' : '#A3A3A3';
+  const textSub = isWhite ? '#4B5563' : isIos6 ? '#C0C8D1' : '#A3A3A3';
 
   const [viewportSize, setViewportSize] = useState({
     width: SCREEN_WIDTH,
@@ -340,6 +353,7 @@ export default function SortDeckScreen({
   const [inspectVisible, setInspectVisible] = useState(false);
   const [sharing, setSharing] = useState(false);
   const [edgeFlashColor, setEdgeFlashColor] = useState('#22C55E');
+  const [sessionVideoMuted] = useState(true);
 
   const flatListRef = useRef(null);
   const hapticArmedRef = useRef(false);
@@ -349,6 +363,7 @@ export default function SortDeckScreen({
   const lastScrolledIndexRef = useRef(index);
   const skipNextEffectSyncRef = useRef(false);
 
+  const translateX = useSharedValue(0);
   const translateY = useSharedValue(0);
   const edgeFlashOpacity = useSharedValue(0);
 
@@ -357,7 +372,10 @@ export default function SortDeckScreen({
   const canSkipForward = index + 1 < totalInQueue;
   const canGoPrev = index > 0;
   const canGoNext = index + 1 < totalInQueue;
-  const assetMeta = useMemo(() => formatAssetMeta(currentAsset), [currentAsset]);
+  const assetMeta = useMemo(
+    () => formatAssetMeta(currentAsset, language),
+    [currentAsset, language]
+  );
   const progressPct =
     totalInQueue > 0
       ? Math.min(Math.max(((index + 1) / totalInQueue) * 100, 0), 100)
@@ -388,6 +406,8 @@ export default function SortDeckScreen({
 
   useEffect(() => {
     setInspectVisible(false);
+    translateX.value = 0;
+    translateY.value = 0;
     if (!flatListRef.current || queue.length === 0) return;
     const safeIdx = Math.min(Math.max(index, 0), queue.length - 1);
     if (skipNextEffectSyncRef.current) {
@@ -400,7 +420,7 @@ export default function SortDeckScreen({
     } catch {
       // Ignorăm până la layout
     }
-  }, [index, queue.length]);
+  }, [index, queue.length, translateX, translateY]);
 
   const emitHaptic = useCallback(
     (type = 'light') => {
@@ -446,10 +466,11 @@ export default function SortDeckScreen({
     [onCommitDecision, showActionConfirmation]
   );
 
-  const handleUpThresholdCheck = useCallback(
-    (dy) => {
+  const handleThresholdCheck = useCallback(
+    (dx, dy) => {
       if (!swipeActionEnabled) return;
-      const crossed = dy < -SWIPE_THRESHOLD_Y;
+      const crossed =
+        Math.abs(dx) > SWIPE_THRESHOLD_X || dy < -SWIPE_THRESHOLD_Y;
       if (crossed && !hapticArmedRef.current) {
         hapticArmedRef.current = true;
         emitHaptic('light');
@@ -460,45 +481,90 @@ export default function SortDeckScreen({
     [swipeActionEnabled, emitHaptic]
   );
 
-  const longPressGesture = Gesture.LongPress()
-    .enabled(Boolean(currentAsset))
-    .minDuration(350)
-    .onStart(() => {
-      runOnJS(showInspect)();
-    })
-    .onEnd(() => {
-      runOnJS(hideInspect)();
-    })
-    .onFinalize(() => {
-      runOnJS(hideInspect)();
-    });
+  const longPressGesture = useMemo(
+    () =>
+      Gesture.LongPress()
+        .enabled(Boolean(currentAsset))
+        .minDuration(350)
+        .onStart(() => {
+          runOnJS(showInspect)();
+        })
+        .onEnd(() => {
+          runOnJS(hideInspect)();
+        })
+        .onFinalize(() => {
+          runOnJS(hideInspect)();
+        }),
+    [currentAsset, showInspect, hideInspect]
+  );
 
-  const verticalFavGesture = Gesture.Pan()
-    .enabled(Boolean(currentAsset) && swipeActionEnabled)
-    .activeOffsetY([-22, 22])
-    .failOffsetX([-18, 18])
-    .onStart(() => {
-      runOnJS(hideInspect)();
-      hapticArmedRef.current = false;
-    })
-    .onUpdate((event) => {
-      translateY.value = event.translationY < 0 ? event.translationY * 0.35 : 0;
-      runOnJS(handleUpThresholdCheck)(event.translationY);
-    })
-    .onEnd((event) => {
-      if (event.translationY < -SWIPE_THRESHOLD_Y) {
-        translateY.value = withTiming(0, { duration: 120 });
-        runOnJS(finishDecision)('fav');
-      } else {
-        translateY.value = withTiming(0, { duration: 140 });
-      }
-    });
+  const actionSwipeGesture = useMemo(
+    () =>
+      Gesture.Pan()
+        .enabled(Boolean(currentAsset) && Boolean(swipeActionEnabled))
+        .minDistance(12)
+        .onStart(() => {
+          runOnJS(hideInspect)();
+          hapticArmedRef.current = false;
+        })
+        .onUpdate((event) => {
+          translateX.value = event.translationX * 0.55;
+          translateY.value =
+            event.translationY < 0 ? event.translationY * 0.45 : 0;
+          runOnJS(handleThresholdCheck)(event.translationX, event.translationY);
+        })
+        .onEnd((event) => {
+          const { translationX: dx, translationY: dy } = event;
+          translateX.value = withTiming(0, { duration: 130 });
+          translateY.value = withTiming(0, { duration: 130 });
 
-  const deckGestures = Gesture.Simultaneous(verticalFavGesture, longPressGesture);
+          if (dx < -SWIPE_THRESHOLD_X) {
+            runOnJS(finishDecision)('trash');
+          } else if (dx > SWIPE_THRESHOLD_X) {
+            runOnJS(finishDecision)('memory');
+          } else if (dy < -SWIPE_THRESHOLD_Y) {
+            runOnJS(finishDecision)('fav');
+          }
+        }),
+    [
+      currentAsset,
+      swipeActionEnabled,
+      hideInspect,
+      handleThresholdCheck,
+      finishDecision,
+      translateX,
+      translateY,
+    ]
+  );
+
+  const deckGestures = useMemo(
+    () =>
+      swipeActionEnabled
+        ? Gesture.Simultaneous(actionSwipeGesture, longPressGesture)
+        : longPressGesture,
+    [swipeActionEnabled, actionSwipeGesture, longPressGesture]
+  );
 
   const animatedDeckStyle = useAnimatedStyle(() => ({
-    transform: [{ translateY: translateY.value }],
+    transform: [
+      { translateX: swipeActionEnabled ? translateX.value : 0 },
+      { translateY: swipeActionEnabled ? translateY.value : 0 },
+    ],
   }));
+
+  const trashStampStyle = useAnimatedStyle(() => {
+    if (!swipeActionEnabled) return { opacity: 0 };
+    return {
+      opacity: Math.min(Math.max(-translateX.value / SWIPE_THRESHOLD_X, 0), 1),
+    };
+  });
+
+  const keepStampStyle = useAnimatedStyle(() => {
+    if (!swipeActionEnabled) return { opacity: 0 };
+    return {
+      opacity: Math.min(Math.max(translateX.value / SWIPE_THRESHOLD_X, 0), 1),
+    };
+  });
 
   const favBadgeStyle = useAnimatedStyle(() => {
     if (!swipeActionEnabled) return { opacity: 0 };
@@ -562,8 +628,8 @@ export default function SortDeckScreen({
 
       if (!realUri || realUri.startsWith('ph://')) {
         Alert.alert(
-          'Fișier indisponibil local',
-          'Elementul este doar în iCloud sau nu a putut fi accesat ca fișier local.'
+          t(language, 'shareUnavailableTitle'),
+          t(language, 'shareUnavailableBody')
         );
         return;
       }
@@ -574,14 +640,15 @@ export default function SortDeckScreen({
           : { url: realUri, message: assetNow.filename || '' }
       );
     } catch (e) {
-      Alert.alert('Eroare la share', e?.message || String(e));
+      Alert.alert(t(language, 'shareErrorTitle'), e?.message || String(e));
     } finally {
       setSharing(false);
     }
-  }, [sharing, emitHaptic]);
+  }, [sharing, emitHaptic, language]);
 
   const handleMomentumScrollEnd = useCallback(
     (e) => {
+      if (swipeActionEnabled) return;
       const offsetX = e?.nativeEvent?.contentOffset?.x ?? 0;
       const safeW = Math.max(viewportSize.width || SCREEN_WIDTH, 1);
       const nextIdx = Math.min(
@@ -596,7 +663,7 @@ export default function SortDeckScreen({
         onNavigateStep(delta);
       }
     },
-    [viewportSize.width, queue.length, onNavigateStep]
+    [swipeActionEnabled, viewportSize.width, queue.length, onNavigateStep]
   );
 
   const getItemLayout = useCallback(
@@ -613,10 +680,13 @@ export default function SortDeckScreen({
       <CarouselPageItem
         item={item}
         isActive={itemIdx === index}
+        sessionMuted={sessionVideoMuted}
+        language={language}
         pageWidth={viewportSize.width}
         pageHeight={viewportSize.height}
         frameBorderCol={frameBorderCol}
         showPhotoFrameEnabled={showPhotoFrameEnabled}
+        swipeActionEnabled={swipeActionEnabled}
         bg={bg}
         canGoPrev={canGoPrev}
         canGoNext={canGoNext}
@@ -628,10 +698,13 @@ export default function SortDeckScreen({
     ),
     [
       index,
+      sessionVideoMuted,
+      language,
       viewportSize.width,
       viewportSize.height,
       frameBorderCol,
       showPhotoFrameEnabled,
+      swipeActionEnabled,
       bg,
       canGoPrev,
       canGoNext,
@@ -659,17 +732,35 @@ export default function SortDeckScreen({
         </View>
       ) : null}
 
-      <View style={styles.topBar}>
+      <View
+        style={[
+          styles.topBar,
+          isIos6 && {
+            backgroundColor: '#324A64',
+            paddingBottom: 8,
+            borderBottomWidth: 1,
+            borderBottomColor: '#1B2A3A',
+          },
+        ]}
+      >
         <TouchableOpacity
-          style={[styles.iconTopBtn, { backgroundColor: panelBg, borderColor: borderCol }]}
+          style={[
+            styles.iconTopBtn,
+            { backgroundColor: panelBg, borderColor: borderCol },
+            isIos6 && styles.ios6GlossBtn,
+          ]}
           onPress={onBackToMenu}
-          accessibilityLabel="Înapoi"
+          accessibilityLabel={t(language, 'back')}
         >
           <Ionicons name="chevron-back" size={18} color={textMain} />
         </TouchableOpacity>
 
         <TouchableOpacity
-          style={[styles.counterBtn, { backgroundColor: panelBg, borderColor: borderCol }]}
+          style={[
+            styles.counterBtn,
+            { backgroundColor: panelBg, borderColor: borderCol },
+            isIos6 && styles.ios6GlossBtn,
+          ]}
           onPress={onOpenGrid}
           disabled={totalInQueue === 0}
         >
@@ -683,9 +774,13 @@ export default function SortDeckScreen({
 
         <View style={styles.topBadges}>
           <TouchableOpacity
-            style={[styles.iconTopBtn, { backgroundColor: panelBg, borderColor: borderCol }]}
+            style={[
+              styles.iconTopBtn,
+              { backgroundColor: panelBg, borderColor: borderCol },
+              isIos6 && styles.ios6GlossBtn,
+            ]}
             onPress={onOpenSettings}
-            accessibilityLabel="Setări"
+            accessibilityLabel={t(language, 'settings')}
           >
             <Ionicons name="settings-outline" size={18} color={textMain} />
           </TouchableOpacity>
@@ -695,10 +790,11 @@ export default function SortDeckScreen({
               styles.trashBadge,
               reachedDeleteMilestone && styles.trashBadgeMilestone,
               trashCount === 0 && styles.disabledBtn,
+              isIos6 && styles.ios6Rounded,
             ]}
             disabled={trashCount === 0}
             onPress={reachedDeleteMilestone ? onBatchDelete : onOpenTrash}
-            accessibilityLabel="Coș"
+            accessibilityLabel={t(language, 'trash')}
           >
             <Ionicons
               name={reachedDeleteMilestone ? 'trash' : 'trash-outline'}
@@ -721,6 +817,7 @@ export default function SortDeckScreen({
               style={[
                 styles.fullscreenCenterBtn,
                 { backgroundColor: panelBg, borderColor: borderCol },
+                isIos6 && styles.ios6GlossBtn,
               ]}
               onPress={openCurrentAssetFullscreen}
               accessibilityLabel="Fullscreen"
@@ -738,9 +835,10 @@ export default function SortDeckScreen({
                 backgroundColor: swipeActionEnabled ? '#1E1B4B' : panelBg,
                 borderColor: swipeActionEnabled ? '#7C5DFA' : borderCol,
               },
+              isIos6 && styles.ios6Rounded,
             ]}
             onPress={onQuickToggleSwipeMode}
-            accessibilityLabel="Mod swipe"
+            accessibilityLabel="Swipe"
           >
             <Ionicons
               name={swipeActionEnabled ? 'flash' : 'swap-horizontal'}
@@ -777,7 +875,11 @@ export default function SortDeckScreen({
                 renderItem={renderPageItem}
                 horizontal
                 pagingEnabled
+                scrollEnabled={!swipeActionEnabled}
                 showsHorizontalScrollIndicator={false}
+                bounces={false}
+                alwaysBounceHorizontal={false}
+                overScrollMode="never"
                 initialNumToRender={1}
                 maxToRenderPerBatch={1}
                 windowSize={2}
@@ -803,6 +905,14 @@ export default function SortDeckScreen({
                 </View>
               ) : null}
 
+              <Animated.View style={[styles.stamp, styles.trashStamp, trashStampStyle]}>
+                <Ionicons name="trash" size={18} color="#FCA5A5" />
+              </Animated.View>
+
+              <Animated.View style={[styles.stamp, styles.keepStamp, keepStampStyle]}>
+                <Ionicons name="checkmark" size={18} color="#86EFAC" />
+              </Animated.View>
+
               <Animated.View style={[styles.stamp, styles.favStamp, favBadgeStyle]}>
                 <Ionicons name="star" size={16} color="#FACC15" />
               </Animated.View>
@@ -816,7 +926,7 @@ export default function SortDeckScreen({
               <TouchableOpacity
                 style={styles.primaryBtn}
                 onPress={onBackToMenu}
-                accessibilityLabel="Înapoi"
+                accessibilityLabel={t(language, 'back')}
               >
                 <Ionicons name="arrow-back" size={20} color="#FFF" />
               </TouchableOpacity>
@@ -832,6 +942,7 @@ export default function SortDeckScreen({
             style={[
               styles.utilBtn,
               { backgroundColor: panelBg, borderColor: borderCol },
+              isIos6 && styles.ios6GlossBtn,
               !canUndo && styles.disabledBtn,
             ]}
             onPress={() => {
@@ -839,7 +950,7 @@ export default function SortDeckScreen({
               onUndo();
             }}
             disabled={!canUndo}
-            accessibilityLabel="Undo"
+            accessibilityLabel={t(language, 'undo')}
           >
             <Ionicons name="arrow-undo" size={18} color={textMain} />
           </TouchableOpacity>
@@ -849,11 +960,12 @@ export default function SortDeckScreen({
             style={[
               styles.utilBtn,
               { backgroundColor: panelBg, borderColor: borderCol },
+              isIos6 && styles.ios6GlossBtn,
               (!currentAsset || sharing) && styles.disabledBtn,
             ]}
             onPress={handleShareRealAsset}
             disabled={!currentAsset || sharing}
-            accessibilityLabel="Share"
+            accessibilityLabel={t(language, 'share')}
           >
             {sharing ? (
               <ActivityIndicator size="small" color={textMain} />
@@ -867,11 +979,12 @@ export default function SortDeckScreen({
             style={[
               styles.utilBtn,
               { backgroundColor: panelBg, borderColor: borderCol },
+              isIos6 && styles.ios6GlossBtn,
               !currentAsset && styles.disabledBtn,
             ]}
             onPress={triggerFavoriteToggle}
             disabled={!currentAsset}
-            accessibilityLabel="Favorit"
+            accessibilityLabel={t(language, 'favorite')}
           >
             <Ionicons
               name={isCurrentAssetFavorite ? 'star' : 'star-outline'}
@@ -885,11 +998,12 @@ export default function SortDeckScreen({
             style={[
               styles.utilBtn,
               { backgroundColor: panelBg, borderColor: borderCol },
+              isIos6 && styles.ios6GlossBtn,
               !canSkipForward && styles.disabledBtn,
             ]}
             onPress={handleSkipPress}
             disabled={!canSkipForward}
-            accessibilityLabel="Skip"
+            accessibilityLabel={t(language, 'skip')}
           >
             <Ionicons name="play-forward-outline" size={18} color={textMain} />
           </TouchableOpacity>
@@ -901,11 +1015,12 @@ export default function SortDeckScreen({
             style={[
               styles.bigDecisionBtn,
               styles.deleteBtn,
+              isIos6 && styles.ios6RubyBtn,
               !currentAsset && styles.disabledBtn,
             ]}
             onPress={() => triggerButtonDecision('trash')}
             disabled={!currentAsset}
-            accessibilityLabel="Șterge"
+            accessibilityLabel={t(language, 'trash')}
           >
             <Ionicons name="trash-outline" size={24} color="#FFF" />
           </TouchableOpacity>
@@ -916,11 +1031,12 @@ export default function SortDeckScreen({
               style={[
                 styles.bigDecisionBtn,
                 styles.workBtn,
+                isIos6 && styles.ios6AmberBtn,
                 !currentAsset && styles.disabledBtn,
               ]}
               onPress={() => triggerButtonDecision('work')}
               disabled={!currentAsset}
-              accessibilityLabel="Muncă"
+              accessibilityLabel={t(language, 'work')}
             >
               <Ionicons name="briefcase-outline" size={24} color="#FFF" />
             </TouchableOpacity>
@@ -931,11 +1047,12 @@ export default function SortDeckScreen({
             style={[
               styles.bigDecisionBtn,
               styles.memoryBtn,
+              isIos6 && styles.ios6GreenBtn,
               !currentAsset && styles.disabledBtn,
             ]}
             onPress={() => triggerButtonDecision('memory')}
             disabled={!currentAsset}
-            accessibilityLabel="Amintire"
+            accessibilityLabel={t(language, 'memory')}
           >
             <Ionicons name="checkmark-outline" size={26} color="#FFF" />
           </TouchableOpacity>
@@ -1091,7 +1208,7 @@ const styles = StyleSheet.create({
     left: 10,
     backgroundColor: 'rgba(0, 0, 0, 0.85)',
     borderWidth: 1,
-    borderColor: '#F59E0B',
+    borderColor: '#FBBF24',
     padding: 6,
     zIndex: 12,
   },
@@ -1111,13 +1228,15 @@ const styles = StyleSheet.create({
   photo: { width: '100%', height: '100%' },
   stamp: {
     position: 'absolute',
-    top: 20,
+    top: 24,
     paddingHorizontal: 14,
     paddingVertical: 6,
     borderWidth: 2,
     zIndex: 12,
   },
-  favStamp: { alignSelf: 'center', top: 24, backgroundColor: '#111827', borderColor: '#FACC15' },
+  trashStamp: { left: 16, backgroundColor: '#450A0A', borderColor: '#EF4444' },
+  keepStamp: { right: 16, backgroundColor: '#052E16', borderColor: '#22C55E' },
+  favStamp: { alignSelf: 'center', backgroundColor: '#111827', borderColor: '#FACC15' },
   actionsWrap: {
     gap: 8,
     paddingHorizontal: 10,
@@ -1131,4 +1250,31 @@ const styles = StyleSheet.create({
   memoryBtn: { backgroundColor: '#166534', borderColor: '#22C55E' },
   workBtn: { backgroundColor: '#B45309', borderColor: '#F59E0B' },
   disabledBtn: { opacity: 0.35 },
+  ios6Rounded: { borderRadius: 6 },
+  ios6GlossBtn: {
+    borderRadius: 6,
+    borderTopColor: 'rgba(255,255,255,0.42)',
+    borderBottomColor: 'rgba(0,0,0,0.55)',
+  },
+  ios6RubyBtn: {
+    borderRadius: 8,
+    backgroundColor: '#A81E1E',
+    borderColor: '#5B0E0E',
+    borderTopColor: '#E05252',
+    borderBottomColor: '#3F0707',
+  },
+  ios6AmberBtn: {
+    borderRadius: 8,
+    backgroundColor: '#C26A0A',
+    borderColor: '#693704',
+    borderTopColor: '#F6A93B',
+    borderBottomColor: '#472402',
+  },
+  ios6GreenBtn: {
+    borderRadius: 8,
+    backgroundColor: '#1E6A2B',
+    borderColor: '#0E3816',
+    borderTopColor: '#49B85E',
+    borderBottomColor: '#09240E',
+  },
 });
